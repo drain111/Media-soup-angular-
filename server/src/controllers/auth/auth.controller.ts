@@ -55,6 +55,7 @@ export class AuthController {
 
     let user;
     try {
+      console.log("Query copde" + query.code);
       user = await this.authService.handleCallback(providerId, query.code);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown authentication error';

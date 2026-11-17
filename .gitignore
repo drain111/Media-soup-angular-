@@ -4,3 +4,5 @@ dist/
 *.log
 .angular/
 .kilo/*
+client/.vscode/launch.json
+/client/.vscode

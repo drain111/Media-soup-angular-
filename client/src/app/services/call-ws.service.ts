@@ -8,24 +8,42 @@ export type JoinState = 'disconnected' | 'connecting' | 'joined' | 'fail';
 
 export interface ServerPeerInfo {
   id: string;
-  name?: string;
+  name: string;
+}
+
+export interface JoinAck {
+  id: string;
+  name: string;
+  count: number;
+  rtpCapabilities?: object;
+  peers: ServerPeerInfo[];
+  existingProducers:Record<string, unknown>[];
 }
 
 @Injectable({ providedIn: 'root' })
 export class CallWsService implements OnDestroy {
   readonly state = signal<JoinState>('disconnected');
-  /** Peers in the room (server broadcast). */
+  /** Peers in the room (server broadcast) — id + display name, used for remote-tile names. */
   readonly peers = signal<ServerPeerInfo[]>([]);
   /** When `state` == fail this holds a message. */
   readonly errorMsg = signal<string | null>(null);
   /** Our own user id, set from the joinRoom ack. */
   readonly myId = signal<string>('');
+  /** Router rtpCapabilities from the joinRoom ack — used by mediasoup-client. */
+  readonly rtpCapabilities = signal<object | null>(null);
   /** Live mute / camera state — drives real track.enabled toggling. */
   readonly micOn = signal(true);
   readonly camOn = signal(true);
   readonly connected = signal(0);
+  readonly existingProducers = signal<unknown[]>([]);
+  /** Fired with a fresh ack every time a (re)join succeeds, including on auto-reconnect. Consumed by CallMediasoupService to rebuild transports. */
+  onRejoined: ((ack: JoinAck) => void) | null = null;
+
   private socket: Socket | null = null;
   private http = inject(HttpClient);
+  private currentCode = '';
+  private currentDisplayName = '';
+  private rejoining = false;
 
   get wsUrl(): string {
     if (typeof window === 'undefined') return 'http://localhost:3002';
@@ -35,9 +53,11 @@ export class CallWsService implements OnDestroy {
 
   ngOnDestroy(): void { this.reset(); }
 
-  async joinRoom(code: string, _displayName: string): Promise<boolean> {
+  async joinRoom(code: string, displayName: string): Promise<boolean> {
     this.reset();
     this.state.set('connecting');
+    this.currentCode = code;
+    this.currentDisplayName = displayName;
     const token = await this.fetchToken().catch(() => '');
     if (!token) {
       this.fail('Cannot authenticate — you may need to log in again.');
@@ -53,37 +73,31 @@ export class CallWsService implements OnDestroy {
       reconnectionAttempts: 20,
     });
 
+    this.attachRoomListeners(this.socket);
+
     try {
       await this.waitForConnect(30000);
-      // Listen for the ack — it contains our id and the current headcount.
-      const ack = (await this.socket.emitWithAck('joinRoom', code)) as { id: string;name?: string, count: number };
-      if (ack?.id) {
-        this.myId.set(ack.id);
-      }
-      // Baseline: set from the server's authoritative count at join time.
-      this.peers.update((values) => [...values, {id:ack.id, name:ack.name}]);
-      this.connected.set(ack.count)
+      const ack = await this.performJoin(this.socket, code, displayName);
+      this.applyJoinAck(ack);
 
-      // joinedRoom: server payload is an array of RoomJoinData (no count — one join per event).
-      this.socket.on('joinedRoom', (incoming: unknown) => {
-        const list = Array.isArray(incoming) ? incoming : [incoming];
-        const peers = list as ServerPeerInfo[];
-        if (peers.some(p => p.id)) {
-          this.peers.update(current => [
-            ...current,
-            ...peers.filter(p => !current.some(c => c.id === p.id))
-          ]);
-          this.connected.update(c => c + peers.filter(p => p.id).length);
-        }
-      });
-      // leftRoom: server payload is the leaving socket.id (plain string).
-      this.socket.on('leftRoom', (leavingId: unknown) => {
-        const id = String(leavingId);
-        const existed = this.peers().some(p => p.id === id);
-        if (existed) {
-          this.peers.update(current => current.filter(p => p.id !== id));
-          this.connected.update(c => Math.max(0, c - 1));
-        }
+      // On a dropped-and-recovered transport, socket.io reuses this socket
+      // instance and fires 'connect' again — but the SERVER sees a brand
+      // new connection (new server-side Socket, no room membership, no
+      // mediasoup transports). Re-run the join handshake so state matches.
+      this.socket.on('connect', () => {
+        if (this.rejoining) return; // guard re-entrancy if 'connect' fires twice quickly
+        this.rejoining = true;
+        void this.performJoin(this.socket!, this.currentCode, this.currentDisplayName)
+          .then((rejoinAck) => {
+            this.applyJoinAck(rejoinAck);
+            this.onRejoined?.(rejoinAck);
+          })
+          .catch((err) => {
+            this.fail(err instanceof Error ? err.message : 'Reconnect failed.');
+          })
+          .finally(() => {
+            this.rejoining = false;
+          });
       });
 
       return true;
@@ -104,6 +118,42 @@ export class CallWsService implements OnDestroy {
     }
   }
 
+  private performJoin(socket: Socket, code: string, displayName: string): Promise<JoinAck> {
+    return socket.emitWithAck('joinRoom', { code, displayName }) as Promise<JoinAck>;
+  }
+
+  private applyJoinAck(ack: JoinAck): void {
+    if (ack?.id) this.myId.set(ack.id);
+    if (ack?.rtpCapabilities) this.rtpCapabilities.set(ack.rtpCapabilities);
+    this.peers.set(ack.peers ?? []);
+    this.connected.set(ack.count);
+    this.existingProducers.set(ack.existingProducers ?? []);
+  }
+
+  private attachRoomListeners(socket: Socket): void {
+    // joinedRoom: server payload is an array of RoomJoinData (no count — one join per event).
+    socket.on('joinedRoom', (incoming: unknown) => {
+      const list = Array.isArray(incoming) ? incoming : [incoming];
+      const newPeers = list as ServerPeerInfo[];
+      if (newPeers.some((p) => p.id)) {
+        this.peers.update((current) => [
+          ...current,
+          ...newPeers.filter((p) => !current.some((c) => c.id === p.id)),
+        ]);
+        this.connected.update((c) => c + newPeers.filter((p) => p.id).length);
+      }
+    });
+    // leftRoom: server payload is the leaving socket.id (plain string).
+    socket.on('leftRoom', (leavingId: unknown) => {
+      const id = String(leavingId);
+      const existed = this.peers().some((p) => p.id === id);
+      if (existed) {
+        this.peers.update((current) => current.filter((p) => p.id !== id));
+        this.connected.update((c) => Math.max(0, c - 1));
+      }
+    });
+  }
+
   leaveRoom(): void {
     this.socket?.emit('leaveRoom');
     this.reset();
@@ -115,9 +165,15 @@ export class CallWsService implements OnDestroy {
   off(event: string, fn: (...args: unknown[]) => void): void { this.socket?.off(event, fn); }
   emit(event: string, ...args: unknown[]): void { this.socket?.emit(event, ...args); }
 
+  /** Look up a peer's display name by socket id — used to label remote tiles. */
+  peerName(socketId: string): string {
+    return this.peers().find((p) => p.id === socketId)?.name ?? 'Guest';
+  }
+
   private reset(): void {
     const s = this.socket;
     this.socket = null;
+    this.rejoining = false;
     s?.removeAllListeners();
     s?.close();
     this.state.set('disconnected');
@@ -127,6 +183,7 @@ export class CallWsService implements OnDestroy {
     this.micOn.set(true);
     this.camOn.set(true);
     this.myId.set('');
+    this.rtpCapabilities.set(null);
   }
 
   private fail(msg: string): void {
@@ -151,7 +208,7 @@ export class CallWsService implements OnDestroy {
         return null;
       }
     }
-    catch(e) {
+    catch (e) {
       console.error('Failed to obtain token', e);
       return null;
     }
@@ -171,11 +228,8 @@ export class CallWsService implements OnDestroy {
         fn();
       };
       const onConnect = () => finish(resolve);
-      //this one triggers when the reconnectionAttemps gets to the final number
       const onReconnectFailed = () => finish(() => reject(new Error('reconnect_failed')));
       const onError = (err: Error) => {
-        // Fail fast when the *server* refuses (auth guard or not-invited).
-        // Transient network errors: ignore — socket.io keeps retrying on its own until `reconnect_failed` or the deadline.
         if (/missing token|log in error|not (allowed|invited)/i.test(err.message)) {
           finish(() => reject(err));
         }

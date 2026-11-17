@@ -29,7 +29,7 @@
             "server": "src/main.server.ts",
             "outputMode": "server",
             "security": {
-              "allowedHosts": ["localhost", "127.0.0.1", "0.0.0.0"]
+              "allowedHosts": ["localhost", "127.0.0.1", "0.0.0.0", "192.168.1.14"]
             },
             "ssr": {
               "entry": "src/server.ts"
@@ -61,9 +61,10 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
-          "options": {
-            "proxyConfig": "proxy.conf.json"
-          },
+      "options": {
+        "proxyConfig": "proxy.conf.json",
+        "allowedHosts": ["localhost", "127.0.0.1", "::1", "192.168.1.14"]
+      },
           "configurations": {
             "production": {
               "buildTarget": "client:build:production"

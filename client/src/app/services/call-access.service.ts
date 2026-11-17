@@ -104,14 +104,16 @@ export class CallAccessService {
     });
   }
 
-  async startJoin(code: string, displayName: string): Promise<void> {
+  async startJoin(code: string, displayName: string): Promise<boolean> {
     this.state.set(AccessState.ConnectingRoom);
     const success = await this.callWs.joinRoom(code, displayName);
     if (success && this.auth.user()) {
       this.state.set(AccessState.AllowedJoined);
+      return true;
     } else {
       const errState = this.callWs.errorMsg() ? AccessState.Error : AccessState.NotInvited;
       this.state.set(errState);
+      return false;
     }
   }
 }

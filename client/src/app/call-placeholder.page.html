@@ -131,7 +131,7 @@
         <main class="in-call">
             <div class="in-call-main">
                 <div class="self-tile">
-                    <video #selfVideo autoplay playsinline muted class="self-video"></video>
+                    <video #selfVideo autoplay playsinline [muted]="'muted'" class="self-video"></video>
                     @if (!ws.camOn()) {
                         <div class="tile-cover">{{ (auth.user()?.name ?? '?') | slice: 0:1 | uppercase }}</div>
                     }
@@ -140,10 +140,28 @@
                 <span class="connection-count">{{ ws.connected() }} {{ ws.connected() === 1 ? 'person' : 'people' }} connected</span>
 
                 @for (peer of ws.peers(); track peer.id) {
-                    @if (peer.id !== ws.myId()) {
+                    @if (peer.id !== myId()) {
+                        @let media = mediaFor(peer.id);
                         <div class="self-tile">
-                            <div class="tile-cover">{{ peer.name | slice: 0:1 | uppercase }}</div>
+                            @if (media?.hasVideo && media?.cameraOn) {
+                                <video [id]="'remote-' + peer.id" autoplay playsinline muted class="self-video"></video>
+                            } @else {
+                                <div class="tile-cover">{{ (peer.name ?? '?') | slice: 0:1 | uppercase }}</div>
+                                @if (media?.hasVideo && !media?.cameraOn) {
+                                    <span class="badge cam-off-badge">Camera off</span>
+                                }
+                            }
+                            @if (media?.hasAudio) {
+                                <audio [id]="'remote-' + peer.id + '-audio'" autoplay></audio>
+                            }
                             <span class="tile-name">{{ peer.name }}</span>
+                            @if (media?.hasAudio && media.muted) {
+                                <span class="mic-dot muted"></span><span class="badge muted-badge">Muted</span>
+                            } @else if (media?.hasAudio && !media.muted) {
+                                <span class="mic-dot"></span>
+                            } @else if (!media?.hasAudio) {
+                                <span class="badge no-audio-badge">No audio</span>
+                            }
                         </div>
                     }
                 }

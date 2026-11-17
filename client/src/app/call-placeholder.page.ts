@@ -5,6 +5,7 @@ import { AuthProvidersService } from './services/auth-providers.service.js';
 import { CallAccessService, AccessState } from './services/call-access.service.js';
 import { isPlatformBrowser, SlicePipe, UpperCasePipe } from '@angular/common';
 import { CallWsService } from './services/call-ws.service.js';
+import { CallMediasoupService, NewProducerEvent, PauseStateEvent, RemotePeer } from './services/call-mediasoup.service.js';
 
 interface MediaDevice {
   deviceId: string;
@@ -21,9 +22,11 @@ interface MediaDevice {
 export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
-  private auth = inject(AuthProvidersService);
+  auth = inject(AuthProvidersService);
   private access = inject(CallAccessService);
-  private ws = inject(CallWsService);
+  ws = inject(CallWsService);
+  private media = inject(CallMediasoupService);
+  private joinInflight = false;
 
   private isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
   private initialDisplayNameSet = false;
@@ -45,7 +48,9 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   micVolumePercent = signal<number>(0);
 
   displayName = signal<string>('');
-  private localStream: MediaStream | null = null;
+  /** Preview-only stream (device-check screen). Replaced by CallMediasoupService's own getUserMedia call on join — stopped explicitly first so its tracks don't leak. */
+  private previewStream: MediaStream | null = null;
+  private audioMeterStream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private animationFrameId: number | null = null;
@@ -79,13 +84,12 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
       }
     });
 
-    // Attach the local stream to the in-call <video> once it exists in the DOM.
-    // afterRenderEffect runs AFTER the template has actually rendered 'joined',
-    // where the #selfVideo element is present — so this cannot throw before render
-    // the way a constructor effect() did. Re-runs on stream swap, camera toggle, unmount.
+    // Attach the local stream + remote peer streams to the <video>/<audio> elements
+    // once they exist in the DOM (the 'joined' branch renders them).
     afterRenderEffect(() => {
       if (!this.isBrowser) return;
       this.attachSelfStream();
+      this.attachRemoteStreams();
     });
   }
 
@@ -98,11 +102,67 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
     }
   }
 
-  private async startDeviceSelection(): Promise<void> {
+  /** Called from the page's join handler after `ws.joinRoom` acks. */
+  async onJoinConfirmed(): Promise<void> {
+    if (this.joinInflight) return;
+    this.joinInflight = true;
     try {
-      await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      const caps = this.ws.rtpCapabilities();
+      // The preview stream (if any) was only for the device-check screen.
+      // CallMediasoupService owns the call's real media lifecycle from here
+      // on — stop the preview's tracks explicitly so they aren't silently
+      // abandoned once a fresh stream is acquired below.
+      this.stopPreviewStream();
+      const stream = await this.acquireLocalStream();
+      if (!stream || !caps) return;
+      // Close any consumers from a previous session — the rebuild below will
+      // re-populate remotePeers as newProducer events arrive again.
+      const peers = this.media.remotePeers();
+      for (const peer of peers) this.media.onPeerLeft(peer.socketId);
+      await this.media.start(stream, caps);
+      this.attachSelfStream();
+      this.attachBroadcasts();
+      for (const p of this.ws.existingProducers()) {
+        void this.media.onNewProducer(p as NewProducerEvent);
+      }
+    } finally {
+      this.joinInflight = false;
+      
+    }
+  }
+
+  private acquireLocalStream(): Promise<MediaStream | null> {
+    return navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        ...(this.selectedCamera() ? { deviceId: { exact: this.selectedCamera() } } : {}),
+      },
+    });
+  }
+
+  private attachBroadcasts(): void {
+    this.ws.on('newProducer', (p: unknown) => {
+      void this.media.onNewProducer(p as NewProducerEvent);
+    });
+    this.ws.on('pauseState', (p: unknown) => {
+      this.media.onPauseState(p as PauseStateEvent);
+    });
+    this.ws.on('leftRoom', (peerId: unknown) => {
+      this.media.onPeerLeft(String(peerId));
+    });
+  }
+
+  private async startDeviceSelection(): Promise<void> {
+    let unlockStream: MediaStream | null = null;
+    try {
+      // Requesting once, with both kinds, unlocks device labels for
+      // enumerateDevices AND doubles as the mic-meter source below — no
+      // need for startMicMeter to request the mic a second time.
+      unlockStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
     } catch {
-      // Continue anyway
+      // Continue anyway — some devices may still be listed without labels.
     }
 
     const devices = await navigator.mediaDevices.enumerateDevices();
@@ -118,7 +178,7 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
       this.selectedMic.set(this.mics()[0].deviceId);
     }
 
-    await this.startMicMeter();
+    await this.startMicMeter(unlockStream);
   }
 
   private async startVideoPreview(): Promise<void> {
@@ -134,7 +194,8 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
         constraints.video = { ...constraints.video as any, deviceId: { exact: this.selectedCamera() } } as any;
       }
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      this.localStream = stream;
+      this.stopPreviewStream();
+      this.previewStream = stream;
       const videoEl = this.previewVideo()?.nativeElement;
       if (videoEl) {
         videoEl.srcObject = stream;
@@ -144,10 +205,23 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
     }
   }
 
-  private async startMicMeter(): Promise<void> {
+  private stopPreviewStream(): void {
+    if (this.previewStream) {
+      this.previewStream.getTracks().forEach(t => t.stop());
+      this.previewStream = null;
+    }
+    if(this.audioContext) {
+      this.audioContext?.close().catch(() => {});
+      this.audioContext=null;
+    }
+  }
+
+  /** Mic meter. Reuses `reuseStream` (from startDeviceSelection's own getUserMedia call) when given, instead of requesting the mic a second time. */
+  private async startMicMeter(reuseStream?: MediaStream | null): Promise<void> {
     if (this.analyser) return;
     try {
-      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const audioStream = reuseStream ?? await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      this.audioMeterStream = audioStream;
       this.audioContext = new AudioContext();
       const source = this.audioContext.createMediaStreamSource(audioStream);
       this.analyser = this.audioContext.createAnalyser();
@@ -176,10 +250,6 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   async onCameraChange(event: Event): Promise<void> {
     const deviceId = (event.target as HTMLSelectElement).value;
     this.selectedCamera.set(deviceId);
-    if (this.localStream) {
-      this.localStream.getVideoTracks().forEach(t => t.stop());
-      this.localStream = null;
-    }
     await this.startVideoPreview();
   }
 
@@ -194,6 +264,13 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
     if (this.animationFrameId != null) {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
+    }
+    // Only stop the dedicated meter stream if it's not the same one backing
+    // the video preview — startDeviceSelection's unlockStream is already
+    // owned by startMicMeter via audioMeterStream, so this is always safe.
+    if (this.audioMeterStream) {
+      this.audioMeterStream.getTracks().forEach(t => t.stop());
+      this.audioMeterStream = null;
     }
     await this.startMicMeter();
   }
@@ -235,56 +312,61 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   onJoin(): void {
     const name = this.displayName().trim();
     if (!name) return;
-    void this.access.startJoin(this.roomCode(), name);
+    void (async () => {
+      const ok = await this.access.startJoin(this.roomCode(), name);
+      if (ok) await this.onJoinConfirmed();
+    })();
   }
 
   onLeave(): void {
+    void this.media.stop();
+    this.media.detachRejoinHandler();
     this.ws.leaveRoom();
-    this.stopSelfStream();
+    this.stopPreviewStream();
     this.router.navigate(['/']);
   }
 
   toggleMute(): void {
-    this.ws.micOn.update(v => !v);
-    if (!this.ws.micOn()) {
-      this.micVolumePercent.set(0);
-    }
-    this.applyTrackState();
+    const next = !this.ws.micOn();
+    this.ws.micOn.set(next);
+    if (next) this.micVolumePercent.set(0);
+    this.media.toggleMute(!next);
   }
 
   toggleCamera(): void {
-    this.ws.camOn.update(v => !v);
-    this.applyTrackState();
+    const next = !this.ws.camOn();
+    this.ws.camOn.set(next);
+    this.media.toggleCamera(!next);
   }
 
   myId(): string {
     return this.ws.myId();
   }
 
-  private applyTrackState(): void {
-    const stream = this.localStream;
-    if (!stream) return;
-    for (const t of stream.getAudioTracks()) {
-      t.enabled = this.ws.micOn();
-    }
-    for (const t of stream.getVideoTracks()) {
-      t.enabled = this.ws.camOn();
-    }
+  /** Read the current media state for a peer (template binding + stream attachment). */
+  mediaFor(socketId: string): RemotePeer | undefined {
+    return this.media.remotePeers().find((p) => p.socketId === socketId);
   }
 
   private attachSelfStream(): void {
     const el = this.selfVideo()?.nativeElement;
-    if (el) el.srcObject = this.localStream;
+    // CallMediasoupService keeps the actual call stream; the page only needs
+    // to read it back out for the self-view tile once it's live.
+    if (el) el.srcObject = this.media.localPreviewStream();
   }
 
-  private stopSelfStream(): void {
-    if (this.localStream) {
-      this.localStream.getTracks().forEach(t => t.stop());
-      this.localStream = null;
+  private attachRemoteStreams(): void {
+    for (const peer of this.media.remotePeers()) {
+      const v = document.getElementById('remote-' + peer.socketId) as HTMLVideoElement | null;
+      if (v && v.srcObject !== peer.stream) v.srcObject = peer.stream;
+      const a = document.getElementById('remote-' + peer.socketId + '-audio') as HTMLAudioElement | null;
+      if (a) a.srcObject = peer.stream ?? null;
     }
   }
 
   ngOnDestroy(): void {
+    void this.media.stop();
+    this.media.detachRejoinHandler();
     if (this.ws.state() !== 'disconnected') {
       this.ws.leaveRoom();
     }
@@ -292,7 +374,11 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
     }
-    this.stopSelfStream();
+    this.stopPreviewStream();
+    if (this.audioMeterStream) {
+      this.audioMeterStream.getTracks().forEach(t => t.stop());
+      this.audioMeterStream = null;
+    }
     if (this.skeletonTimer !== null) clearTimeout(this.skeletonTimer);
     this.audioContext?.close().catch(() => {});
   }

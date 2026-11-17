@@ -55,7 +55,7 @@ export class CustomAuthProvider implements AuthProvider {
       client_id: this.cfg.clientId,
       redirect_uri: this.cfg.redirectUri,
       response_type: 'code',
-      scope: 'openid login profile',
+      scope: 'openid email profile',
       state,
     });
     return `${authorization_endpoint}?${params}`;
