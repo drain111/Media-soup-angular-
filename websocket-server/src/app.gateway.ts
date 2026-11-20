@@ -3,7 +3,7 @@ import type { Server, Socket } from 'socket.io';
 import type { RouterRtpCapabilities } from 'mediasoup/types';
 import { AuthGuard } from './guards/auth.guard.js';
 import { InRoomGuard } from './guards/in-room.guard.js';
-import { Logger, UseGuards } from '@nestjs/common';
+import { Logger, UseGuards, UsePipes } from '@nestjs/common';
 import { RedisGuard } from './guards/redis.guard.js';
 import { JoinRoomDto, RoomJoinData } from './dto/roomJoin.dto.js';
 import { SessionUser } from './domain/session-user.js';
@@ -13,13 +13,17 @@ import { CanConsumeDto, ConsumeDto } from './dto/mediasoup/consume.dto.js';
 import { PauseResumeDto } from './dto/mediasoup/pause.dto.js';
 import { ResumeConsumerDto } from './dto/mediasoup/resume-consumer.dto.js';
 import { MediasoupService } from './services/mediasoup/mediasoup.service.js';
-type JoinAck = RoomJoinData & { count: number; rtpCapabilities: RouterRtpCapabilities; peers: RoomJoinData[], existingProducers: Record<string, unknown>[] };
+import { ChatStore } from './service/chat-store.service.js';
+import { ZodValidationPipe } from './pipes/zod-validation.pipe.js';
+import {  chatSendSchema, type ChatMessage } from './schemas/chat.schema.js';
+type JoinAck = RoomJoinData & { count: number; rtpCapabilities: RouterRtpCapabilities; peers: RoomJoinData[], existingProducers: Record<string, unknown>[], chat: ChatMessage[] };
 
 @WebSocketGateway()
 export class AppGateway implements OnGatewayInit, OnGatewayDisconnect {
   constructor(
     private readonly auth: AuthGuard,
     private readonly mediasoup: MediasoupService,
+    private readonly chat: ChatStore,
   ) {}
 
   private logger = new Logger(AppGateway.name);
@@ -66,7 +70,13 @@ export class AppGateway implements OnGatewayInit, OnGatewayDisconnect {
     // Lazily create this room's mediasoup router (and its WebRtcServer) now
     // that the socket is confirmed a member. The client needs the router's
     // rtpCapabilities back in the ack before it can call createTransport.
-    const router = await this.mediasoup.getOrCreateRouter(roomCode);
+    // Fetch this room's chat history while the router (and its WebRtcServer)
+    // is created — both are independent, so run them in parallel. The joiner
+    // needs the history to render the conversation on first entry.
+    const [router, chat] = await Promise.all([
+      this.mediasoup.getOrCreateRouter(roomCode),
+      this.chat.getMessages(roomCode),
+    ]);
     const existingProducers = this.mediasoup.getExistingProducers(roomCode, socket.id);
     // Ack carries id, name, headcount, rtpCapabilities and the existing
     // peer list back to the joiner in one call.
@@ -77,6 +87,7 @@ export class AppGateway implements OnGatewayInit, OnGatewayDisconnect {
       rtpCapabilities: router.rtpCapabilities,
       peers,
       existingProducers,
+      chat,
     };
   }
 
@@ -101,6 +112,34 @@ export class AppGateway implements OnGatewayInit, OnGatewayDisconnect {
     return this.server.in(room).fetchSockets().then((remaining) => {
       this.mediasoup.cleanupRoomIfEmpty(room, remaining.length);
     });
+  }
+
+  @UseGuards(InRoomGuard)
+  @SubscribeMessage('chat:send')
+  async handleChat(
+    @MessageBody(new ZodValidationPipe(chatSendSchema)) dto: { text: string },
+    @ConnectedSocket() socket: Socket,
+  ): Promise<ChatMessage> {
+
+    const room = socket.data.room as string;
+    const sender = socket.data.user as SessionUser;
+    // `dto.text` is already sanitized + shaped by the Zod pipe. The display
+    // name is user-supplied too, so strip it here before storing.
+    const name = ((socket.data.displayName as string | undefined) ?? sender.name ?? sender.loginKey).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim() || 'Guest';
+    const message: ChatMessage = {
+      id: crypto.randomUUID(),
+      authorId: socket.id,
+      name,
+      text: dto.text,
+      ts: Date.now(),
+    };
+    // Persist first (survives for the room's TTL), then broadcast to the
+    // rest of the room. The returning ack separately confirms to the sender
+    // so they see their own message render too.
+    await this.chat.addMessage(room, message);
+    socket.to(room).emit('chat:message', message);
+
+    return message;
   }
 
   // ---- mediasoup handlers (all RedisGuard / InRoomGuard: only joined sockets)

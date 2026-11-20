@@ -18,6 +18,16 @@ export interface JoinAck {
   rtpCapabilities?: object;
   peers: ServerPeerInfo[];
   existingProducers:Record<string, unknown>[];
+  chat?: ChatMessage[];
+}
+
+/** A chat message — mirrors the server's `ChatMessage` (send/receive history). */
+export interface ChatMessage {
+  id: string;
+  authorId: string;
+  name: string;
+  text: string;
+  ts: number;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -36,8 +46,12 @@ export class CallWsService implements OnDestroy {
   readonly camOn = signal(true);
   readonly connected = signal(0);
   readonly existingProducers = signal<unknown[]>([]);
+  /** Room chat history from the joinRoom ack — ChatService mirrors this into its own state. */
+  readonly chat = signal<ChatMessage[]>([]);
   /** Fired with a fresh ack every time a (re)join succeeds, including on auto-reconnect. Consumed by CallMediasoupService to rebuild transports. */
   onRejoined: ((ack: JoinAck) => void) | null = null;
+  /** Dispatches live `chat:message` events to their single subscriber (ChatService). Null when nothing is listening. */
+  onChatMessage: ((message: unknown) => void) | null = null;
 
   private socket: Socket | null = null;
   private http = inject(HttpClient);
@@ -128,9 +142,17 @@ export class CallWsService implements OnDestroy {
     this.peers.set(ack.peers ?? []);
     this.connected.set(ack.count);
     this.existingProducers.set(ack.existingProducers ?? []);
+    this.chat.set(ack.chat ?? []);
   }
 
   private attachRoomListeners(socket: Socket): void {
+    // Live chat for this room. Note the sender is EXCLUDED from this broadcast
+    // (the server uses socket.to(room)); they receive their own message back via
+    // the `chat:send` ack instead. So this only ever delivers *other* people's
+    // messages, which is exactly what a subscriber wants.
+    socket.on('chat:message', (message: unknown) => {
+      this.onChatMessage?.(message)
+    });
     // joinedRoom: server payload is an array of RoomJoinData (no count — one join per event).
     socket.on('joinedRoom', (incoming: unknown) => {
       const list = Array.isArray(incoming) ? incoming : [incoming];
@@ -184,6 +206,7 @@ export class CallWsService implements OnDestroy {
     this.camOn.set(true);
     this.myId.set('');
     this.rtpCapabilities.set(null);
+    this.chat.set([]);
   }
 
   private fail(msg: string): void {

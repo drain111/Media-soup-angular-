@@ -15,7 +15,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.setGlobalPrefix('api');
   app.use(cookieParser());
   app.use(json());  
-  // Strip unknown properties but keep unknown arrays (class-transformer isn't installed).
+  // Strip unknown properties but keep unknown arrays.
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.useGlobalFilters(new AuthOAuthExceptionFilter());
 }

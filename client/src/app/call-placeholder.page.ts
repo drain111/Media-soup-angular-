@@ -5,7 +5,10 @@ import { AuthProvidersService } from './services/auth-providers.service.js';
 import { CallAccessService, AccessState } from './services/call-access.service.js';
 import { isPlatformBrowser, SlicePipe, UpperCasePipe } from '@angular/common';
 import { CallWsService } from './services/call-ws.service.js';
+import { ChatMessage } from './services/call-ws.service.js';
+import { ChatService } from './services/chat.service.js';
 import { CallMediasoupService, NewProducerEvent, PauseStateEvent, RemotePeer } from './services/call-mediasoup.service.js';
+import { formatTime as formatTimeUtil } from './utils/time-format.js';
 
 interface MediaDevice {
   deviceId: string;
@@ -48,6 +51,8 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   micVolumePercent = signal<number>(0);
 
   displayName = signal<string>('');
+  chatInput = signal<string>('');
+  readonly chat = inject(ChatService);
   /** Preview-only stream (device-check screen). Replaced by CallMediasoupService's own getUserMedia call on join — stopped explicitly first so its tracks don't leak. */
   private previewStream: MediaStream | null = null;
   private audioMeterStream: MediaStream | null = null;
@@ -90,6 +95,13 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
       if (!this.isBrowser) return;
       this.attachSelfStream();
       this.attachRemoteStreams();
+    });
+
+    // Keep the transcript pinned to the bottom whenever the transcript grows
+    // (new message, or a fresh join/re-join ack that repopulates the list).
+    effect(() => {
+      if (!this.chat.messages().length) return;
+      this.scrollChatToBottom();
     });
   }
 
@@ -346,6 +358,34 @@ export class CallPlaceholderPage implements AfterViewInit, OnDestroy {
   /** Read the current media state for a peer (template binding + stream attachment). */
   mediaFor(socketId: string): RemotePeer | undefined {
     return this.media.remotePeers().find((p) => p.socketId === socketId);
+  }
+
+  onChatInput(event: Event): void {
+    this.chatInput.set((event.target as HTMLInputElement).value.slice(0, 500));
+  }
+
+  sendChat(event : Event): void {
+    // prevent redirect
+    event.preventDefault();
+    const draft = this.chatInput().trim();
+    if (!draft) return;
+    this.chat.send(draft);
+    this.chatInput.set('');
+  }
+
+  isMine(message: ChatMessage): boolean {
+    return this.chat.isMine(message);
+  }
+
+  formatTime(ts: number): string {
+    return formatTimeUtil(ts);
+  }
+
+  private scrollChatToBottom(): void {
+    const el = document.getElementById('chat-body');
+    if (el && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }
 
   private attachSelfStream(): void {

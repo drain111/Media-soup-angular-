@@ -137,6 +137,42 @@ export class RedisRoomStore implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  // ---- generic list primitives (transport only, no domain knowledge) ------
+  // Domain services (e.g. ChatStore) own the *policy* (key names, caps, TTL);
+  // the Redis-specific commands live here so the client can be swapped for
+  // RedisOM later without touching callers.
+
+  /**
+   * Append a value to a list, optionally trim it to the last `maxLen`
+   * elements and (re)apply a TTL — done atomically in one pipeline so a
+   * mid-command disconnect can't leave a partially-applied state.
+   */
+  async appendToKeyList(
+    key: string,
+    value: string,
+    opts: { maxLen?: number; ttlSeconds?: number } = {},
+  ): Promise<void> {
+    const pipeline = this.client.pipeline();
+    pipeline.rpush(key, value);
+    if (opts.maxLen && opts.maxLen > 0) pipeline.ltrim(key, -opts.maxLen, -1);
+    if (opts.ttlSeconds && opts.ttlSeconds > 0) pipeline.expire(key, opts.ttlSeconds);
+    const results = await pipeline.exec();
+    if (results?.some(([err]) => err)) {
+      const errors = results.filter(([err]) => err).map(([err]) => err?.message);
+      throw new Error(`Redis list append failed: ${errors.join(', ')}`);
+    }
+  }
+
+  /** Read a key as an array of strings (empty array when absent). */
+  async readAsList(key: string): Promise<string[]> {
+    return this.client.lrange(key, 0, -1);
+  }
+
+  /** Remaining TTL in seconds. -1 = no TTL, -2 = key missing. */
+  async ttlSeconds(key: string): Promise<number> {
+    return this.client.ttl(key);
+  }
+
   getClient(): Redis {
     return this.client;
   }

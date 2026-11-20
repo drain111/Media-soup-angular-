@@ -6,6 +6,12 @@ info:
     REST endpoints are served by the Express server on :3001.
     Realtime signalling after you create/join a room uses the Socket.IO
     connection at /ws.
+
+    The Socket.IO events are NOT modelled as REST paths — OpenAPI has no
+    verb for socket emits/acks. This file instead documents the payload and
+    ack shapes for every event under components/schemas, prefixed `Ws`
+    (for the wire payloads) and listed in the `x-websocket-events` index at
+    the bottom of the file. See the schemas for the exact field list.
   version: 0.1.0
 servers:
   - url: http://localhost:3001
@@ -291,3 +297,245 @@ components:
       required: [message]
       properties:
         message: { type: string }
+
+    # ---------------------------------------------------------------------
+    # Socket.IO event payloads and acks
+    #   Client-to-server:  `Ws{Event}Payload`  (sent in the Socket.IO message)
+    #   Server-to-client:  `Ws{Event}Ack`     (returned in the ack)
+    #   Server broadcast:  `Ws{Event}Payload` when the direction is one-way
+    # The `x-websocket-events` index (bottom of file) maps each event name to
+    # its schemas. Payload/ack shapes are copied from the gateway DTOs and
+    # the mediasoup service — keep them in sync when you change either.
+    # ---------------------------------------------------------------------
+
+    WsPeer:
+      type: object
+      required: [id, name]
+      properties:
+        id:    { type: string }
+        name:  { type: string }
+
+    WsRoomJoinPayload:
+      type: object
+      required: [code, displayName]
+      properties:
+        code:
+          type: string
+          example: A1B2C3
+        displayName:
+          type: string
+          maxLength: 50
+
+    WsRoomJoinAck:
+      type: object
+      required: [id, name, count, rtpCapabilities, peers, existingProducers, chat]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        count: { type: integer }
+        rtpCapabilities:
+          type: object
+          description: mediasoup RouterRtpCapabilities for the room's router
+        peers:
+          type: array
+          items: { $ref: '#/components/schemas/WsPeer' }
+        existingProducers:
+          type: array
+          items: { $ref: '#/components/schemas/WsProducer' }
+        chat:
+          type: array
+          items: { $ref: '#/components/schemas/ChatMessage' }
+
+    WsPeerJoined:
+      description: Broadcast to the rest of the room on `joinedRoom`.
+      type: array
+      items: { $ref: '#/components/schemas/WsPeer' }
+
+    WsPeerLeft:
+      description: >
+        Broadcast to the rest of the room on `leftRoom`.
+        The Socket.IO payload is the raw leaving socket id string.
+      type: string
+      example: some-socket-id
+
+    # Chat (client-to-server: chat:send / server-to-client: chat:message)
+    WsChatSendPayload:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Plain-text only; HTML/control chars are stripped by the Zod pipe
+
+    ChatMessage:
+      type: object
+      required: [id, authorId, name, text, ts]
+      properties:
+        id:       { type: string }
+        authorId: { type: string }
+        name:   { type: string, maxLength: 50 }
+        text:   { type: string, minLength: 1, maxLength: 500 }
+        ts:        { type: integer, description: Epoch ms }
+
+    # Mediasoup signalling (all server-to-client, with per-call acks)
+    WsCreateTransportPayload:
+      type: object
+      required: [direction]
+      properties:
+        direction: { type: string, enum: [send, recv] }
+
+    WsCreateTransportAck:
+      type: object
+      required: [transportId]
+      properties:
+        transportId:     { type: string }
+        iceParameters:   { type: object }
+        iceCandidates:   { type: array, items: { type: object } }
+        dtlsParameters:  { type: object }
+        sctpParameters:  { type: object }
+
+    WsConnectTransportPayload:
+      type: object
+      required: [transportId, dtlsParameters]
+      properties:
+        transportId:    { type: string }
+        dtlsParameters: { type: object }
+
+    WsOkAck:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+
+    WsCanConsumePayload:
+      type: object
+      required: [producerId]
+      properties:
+        producerId: { type: string }
+      # ack is a boolean (true = can consume)
+
+    WsProducePayload:
+      type: object
+      required: [transportId, kind, rtpParameters]
+      properties:
+        transportId:   { type: string }
+        kind:              { type: string, enum: [audio, video] }
+        rtpParameters:  { type: object }
+        appData:              { type: object }
+
+    WsProducer:
+      type: object
+      required: [producerId, kind]
+      properties:
+        producerId:       { type: string }
+        producerSocketId:  { type: string }
+        kind:               { type: string, enum: [audio, video] }
+        rtpParameters:    { type: object }
+        appData:             { type: object }
+
+    WsConsumePayload:
+      type: object
+      required: [transportId, producerId]
+      properties:
+        transportId:     { type: string }
+        producerId:       { type: string }
+        rtpCapabilities: { type: object, description: Optional; the server falls back to the router's own }
+
+    WsConsumeAck:
+      type: object
+      required: [consumerId, producerId, kind, paused]
+      properties:
+        consumerId:   { type: string }
+        producerId:   { type: string }
+        kind:       { type: string, enum: [audio, video] }
+        rtpParameters: { type: object }
+        paused:     { type: boolean, example: true, description: Consumers are created paused; resume via resumeConsumer }
+        appData:        { type: object }
+
+    WsNewProducerBroadcast:
+      description: Broadcast to the rest of the room on `newProducer`.
+      allOf:
+        - $ref: '#/components/schemas/WsProducer'
+
+    WsPauseResumePayload:
+      type: object
+      required: [producerId, paused]
+      properties:
+        producerId: { type: string }
+        paused:     { type: boolean }
+
+    WsPauseStateBroadcast:
+      description: Broadcast to the rest of the room on `pauseState`.
+      required: [producerId, producerSocketId, kind, paused]
+      properties:
+        producerId:       { type: string }
+        producerSocketId: { type: string }
+        kind:              { type: string, enum: [audio, video] }
+        paused:            { type: boolean }
+
+    WsResumeConsumerPayload:
+      type: object
+      required: [consumerId]
+      properties:
+        consumerId: { type: string }
+
+# --- Index of the Socket.IO events this app uses ---------------------------
+# This is a vendor extension (x- prefix) for humans / tooling that read the
+# OpenAPI spec. Client code should import the TypeScript event map instead.
+x-websocket-events:
+  - name: joinRoom
+    direction: request/ack
+    payload: WsRoomJoinPayload
+    ack: WsRoomJoinAck
+  - name: joinedRoom
+    direction: broadcast
+    payload: WsPeerJoined
+  - name: leftRoom
+    direction: broadcast
+    payload: WsPeerLeft
+  - name: chat:send
+    direction: request/ack
+    payload: WsChatSendPayload
+    ack: ChatMessage
+  - name: chat:message
+    direction: broadcast
+    payload: ChatMessage
+  - name: leaveRoom
+    direction: request
+    payload: null
+  - name: createTransport
+    direction: request/ack
+    payload: WsCreateTransportPayload
+    ack: WsCreateTransportAck
+  - name: connectTransport
+    direction: request/ack
+    payload: WsConnectTransportPayload
+    ack: WsOkAck
+  - name: canConsume
+    direction: request/ack
+    payload: WsCanConsumePayload
+    ack: boolean
+  - name: produce
+    direction: request/ack
+    payload: WsProducePayload
+    ack: WsProducer
+  - name: newProducer
+    direction: broadcast
+    payload: WsNewProducerBroadcast
+  - name: consume
+    direction: request/ack
+    payload: WsConsumePayload
+    ack: WsConsumeAck
+  - name: pauseResume
+    direction: request/ack
+    payload: WsPauseResumePayload
+    ack: WsOkAck
+  - name: pauseState
+    direction: broadcast
+    payload: WsPauseStateBroadcast
+  - name: resumeConsumer
+    direction: request/ack
+    payload: WsResumeConsumerPayload
+    ack: WsOkAck
