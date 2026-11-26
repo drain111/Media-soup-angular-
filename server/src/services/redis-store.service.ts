@@ -3,7 +3,7 @@ import { Redis } from 'ioredis';
 import { AccessCheck, SessionStore } from '../domain/ports.js';
 import { parseNonNegativeInt } from '../utils/utils.js';
 
-//nah new note, let's leave it like this until everythign is implemented. Then we are cheanging into redisom in case I leave this forever getting dust in my github and i want to come back in the future, that phrase above is clearer to understand
+//TODO let's leave it like this until everythign is implemented. Then we are cheanging into redisom in case I leave this forever getting dust in my github and i want to come back in the future, that phrase above is clearer to understand
 export const REDIS_SESSION_TTL_SECONDS = 8 * 60 * 60;
 const NAMESPACE = process.env['REDIS_NAMESPACE'] ? `${process.env['REDIS_NAMESPACE']}:` : '';
 const ROOM_HASH_KEY_PREFIX = `${NAMESPACE}room:`;

@@ -11,16 +11,13 @@ export class ZodValidationPipe implements PipeTransform<unknown, ReturnType<ZodT
   constructor(private readonly schema: ZodType) {}
 
   transform(value: unknown) {
-    console.log(value);
     const result = this.schema.safeParse(value);
     if (!result.success) {
-          console.log("did not succeed");
 
       throw new BadRequestException(
         'Validation failed: ' + result.error.issues.map((i) => i.message).join('; '),
       );
     }
-              console.log("succeed");
 
     return result.data;
   }

@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { CommonModule } from '@angular/common';
 
@@ -58,18 +58,17 @@ import { CommonModule } from '@angular/common';
   `
 })
 export class AuthErrorPage implements OnInit {
+  readonly route = inject(ActivatedRoute);
   errorMessage = 'An unexpected error occurred during authentication.';
   provider: string | null = null;
 
-  constructor(private route: ActivatedRoute) {}
-
   ngOnInit(): void {
     const messageParam = this.route.snapshot.queryParams['message'];
-    if (messageParam) {
+    if (messageParam && typeof messageParam === 'string') {
       this.errorMessage = decodeURIComponent(messageParam);
     }
     const providerParam = this.route.snapshot.queryParams['provider'];
-    if (providerParam) {
+    if (providerParam && typeof providerParam === 'string') {
       this.provider = providerParam;
     }
   }

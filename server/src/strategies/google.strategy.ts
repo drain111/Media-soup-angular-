@@ -50,7 +50,6 @@ constructor(private readonly cfg: { clientId: string; clientSecret: string; redi
     const { id_token } = (await tokenRes.json()) as { id_token: string };
 
     const { payload } = await jwtVerify(id_token, createRemoteJWKSet(new URL(d.jwks_uri)), {
-      issuer: [d.issuer, 'accounts.google.com'],
       audience: this.cfg.clientId,
     });
     if (!payload.sub || typeof payload['email'] !== 'string') throw new Error('Google token without sub/email');

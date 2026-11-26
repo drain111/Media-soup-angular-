@@ -1,0 +1,94 @@
+<div class="call-page">
+@switch (accessState()) {
+  @case (AccessState.NotLoggedIn) {
+    <div class="error-view">
+      <h1>Authentication Required</h1>
+      <p>You must be logged in to access this call room. Please log in with an account that has been invited.</p>
+      <a routerLink="/" class="btn-back">Go back to login</a>
+    </div>
+  }
+  @case (AccessState.RoomNotFound) {
+    <div class="error-view">
+      <h1>Room Not Found</h1>
+      <p>This call room doesn't exist or has expired.</p>
+      <a routerLink="/" class="btn-back">Go back to login</a>
+    </div>
+  }
+  @case (AccessState.NotInvited) {
+    <div class="error-view">
+      <h1>Not Invited</h1>
+      <p>You're not invited to this session. Please ask the host to invite your user login name.</p>
+      <a routerLink="/" class="btn-back">Go back to login</a>
+    </div>
+  }
+  @case (AccessState.Error) {
+    <div class="error-view at-bottom">
+      <h1>Join Failed</h1>
+      <p>{{ callErrorMsg() }}</p>
+      <a routerLink="/" class="btn-back btn-cancel-room">Cancel and leave</a>
+    </div>
+  }
+  @case (AccessState.Validating) {
+    @if (showSkeleton()) {
+      <div class="prep-container skeleton-container">
+        <!-- Skeleton header -->
+        <header class="skeleton-header">
+          <span class="skeleton-line skeleton-title"></span>
+          <span class="skeleton-line skeleton-subtitle"></span>
+        </header>
+
+        <div class="prep-grid skeleton-grid">
+          <div class="device-panel skeleton-device-panel">
+            @for (row of [1, 2, 3, 4]; track row) {
+              <div class="device-row skeleton-device-row" [style.grid-template-columns]="row === 4 ? '60px 1fr 70px' : '60px 1fr'">
+                <span class="skeleton-line skeleton-label"></span>
+                <span class="skeleton-line skeleton-select"></span>
+                @if (row === 3) {
+                  <span class="skeleton-line skeleton-btn"></span>
+                }
+              </div>
+            }
+          </div>
+          <div class="preview-panel skeleton-preview">
+            <svg viewBox="0 0 640 360" fill="none" xmlns="http://www.w3.org/2000/svg" class="skeleton-icon">
+              <rect x="184" y="100" width="72" height="72" rx="36" fill="#3a3a5e"/>
+              <rect x="136" y="200" width="168" height="60" rx="30" fill="#3a3a5e"/>
+              <rect x="290" y="140" width="152" height="100" rx="12" fill="#3a3a5e"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="name-row skeleton-bottom-row">
+          <span class="skeleton-line skeleton-name"></span>
+          <span class="skeleton-line skeleton-join"></span>
+        </div>
+      </div>
+    }
+  }
+  @case (AccessState.Allowed) {
+    <app-call-preview #preview (join)="onJoinConfirmed($event)" />
+  }
+  @case (AccessState.AllowedJoined) {
+    <app-call-in-call
+      [micOn]="micOn()"
+      [camOn]="camOn()"
+      (toggleMute)="onToggleMute()"
+      (toggleCamera)="onToggleCamera()"
+      (leave)="onLeave()"
+    />
+  }
+  @case (AccessState.ConnectingRoom) {
+    <div class="prep-container skeleton-container" style="max-width: 420px">
+      <div class="skeleton-header"><span class="skeleton-line skeleton-title"></span></div>
+      <p style="text-align: center; color: #a0a0c0">Connecting to room…</p>
+    </div>
+  }
+  @default {
+    <div class="error-view">
+      <h1>Room Not Found</h1>
+      <p>This call room doesn't exist or has expired.</p>
+      <a routerLink="/" class="btn-back">Go back to login</a>
+    </div>
+  }
+}
+</div>

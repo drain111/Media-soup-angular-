@@ -1,0 +1,72 @@
+<main class="in-call">
+    <div class="in-call-grid">
+        <div class="in-call-main">
+            <div class="self-tile">
+                <video #selfVideo autoplay playsinline [muted]="'muted'" [srcObject]="streamFor(myId())" class="self-video"></video>
+                @if (!camOn()) {
+                    <div class="tile-cover">{{ (auth.user()?.name ?? '?') | slice: 0:1 | uppercase }}</div>
+                }
+                <span class="tile-name">{{ auth.user()?.name ?? '' }}</span>
+            </div>
+            <span class="connection-count">{{ connected() }} {{ connected() === 1 ? 'person' : 'people' }} connected</span>
+
+            @for (peer of peers(); track peer.id) {
+                @if (peer.id !== myId()) {
+                    @let media = mediaFor(peer.id);
+                    <div class="self-tile">
+                    @if (media?.hasVideo && media?.cameraOn) {
+                        <video [id]="'remote-' + peer.id" autoplay playsinline muted [srcObject]="streamFor(peer.id)" class="self-video"></video>
+                    } @else {
+                        <div class="tile-cover">{{ (peer.name ?? '?') | slice: 0:1 | uppercase }}</div>
+                        @if (media?.hasVideo && !media?.cameraOn) {
+                        <span class="badge cam-off-badge">Camera off</span>
+                        }
+                    }
+                    @if (media?.hasAudio) {
+                        <audio [id]="'remote-' + peer.id + '-audio'" autoplay [srcObject]="streamFor(peer.id)"></audio>
+                    }
+                    <span class="tile-name">{{ peer.name }}</span>
+                    @if (media?.hasAudio && media.muted) {
+                        <span class="mic-dot muted"></span>
+                        <span class="badge muted-badge">Muted</span>
+                    } @else if (media?.hasAudio && !media.muted) {
+                        <span class="mic-dot"></span>
+                    } @else if (!media?.hasAudio) {
+                        <span class="badge no-audio-badge">No audio</span>
+                    }
+                    </div>
+                }
+            }
+        </div>
+
+        <app-call-chat-panel />
+    </div>
+
+    <section class="conf-controls">
+    <button class="btn-control" [class.muted]="!micOn()" (click)="toggleMute.emit()" [attr.aria-pressed]="!micOn()">
+        <svg class="mic-icon" viewBox="0 0 24 24" fill="none" width="24" height="24">
+        <path d="M12 1a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" stroke="#fff" stroke-width="1.5"/>
+        <path d="M19 10v1a7 7 0 0 1-14 0v-1" stroke="#fff" stroke-width="1.5"/>
+        <line x1="12" y1="19" x2="12" y2="23" stroke="#fff" stroke-width="1.5"/>
+        @if (!micOn()) {
+            <line x1="3" y1="3" x2="21" y2="21" stroke="#f44336" stroke-width="2"/>
+        }
+        </svg>
+    </button>
+    <button class="btn-control" [class.muted]="!camOn()" (click)="toggleCamera.emit()">
+        <svg class="cam-icon" viewBox="0 0 24 24" fill="none" width="24" height="24">
+        <rect x="2" y="4" width="15" height="14" rx="2" stroke="#fff" stroke-width="1.5"/>
+        <path d="M21 8l-4 4 4 4V8z" fill="#fff"/>
+        @if (!camOn()) {
+            <line x1="3" y1="3" x2="21" y2="21" stroke="#f44336" stroke-width="2"/>
+        }
+        </svg>
+    </button>
+    <button class="btn-control btn-leave" (click)="onLeave()">
+        <svg viewBox="0 0 24 24" fill="none" width="24" height="24">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke="#fff" stroke-width="1.5"/>
+        </svg>
+        Leave
+    </button>
+    </section>
+</main>

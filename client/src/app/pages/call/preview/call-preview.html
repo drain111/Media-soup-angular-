@@ -1,0 +1,62 @@
+<div class="prep-container">
+    <header class="prep-header">
+    <h1>{{ roomName() || 'Video Conference' }}</h1>
+    <p class="prep-subtitle">Check your devices and join the call</p>
+    </header>
+
+    <div class="prep-grid">
+    <div class="device-panel">
+        <div class="device-row">
+        <label for="camera-select">Camera</label>
+        <select id="camera-select" [value]="selectedCamera()" (change)="onCameraChange($event)">
+            @if (!cameras().length) { <option>Loading devices...</option> }
+            @for (cam of cameras(); track cam.deviceId) {
+            <option [value]="cam.deviceId">{{ cam.label || 'Camera ' + (cameras().indexOf(cam) + 1) }}</option>
+            }
+        </select>
+        </div>
+
+        <div class="device-row">
+        <label for="mic-select">Microphone</label>
+        <select id="mic-select" [value]="selectedMic()" (change)="onMicChange($event)">
+            @if (!mics().length) { <option>Loading devices...</option> }
+            @for (mic of mics(); track mic.deviceId) {
+            <option [value]="mic.deviceId">{{ mic.label || 'Microphone ' + (mics().indexOf(mic) + 1) }}</option>
+            }
+        </select>
+        </div>
+
+        <div class="device-row">
+        <label for="speaker-select">Speaker</label>
+        <select id="speaker-select" [value]="selectedSpeaker()" (change)="onSpeakerChange($event)">
+            @if (!speakers().length) { <option>No speakers detected</option> }
+            @for (sp of speakers(); track sp.deviceId) {
+            <option [value]="sp.deviceId">{{ sp.label || 'Speaker ' + (speakers().indexOf(sp) + 1) }}</option>
+            }
+        </select>
+        <button class="btn-test" (click)="testSpeaker()" [disabled]="!speakers().length">Test</button>
+        </div>
+
+        <div class="device-row mic-volume-row">
+        <label for="mic-meter">Mic Vol</label>
+        <div class="volume-meter" id="mic-meter">
+            <div class="volume-bar" [style.width.%]="micVolumePercent()"></div>
+        </div>
+        </div>
+    </div>
+
+    <div class="preview-panel">
+        <video #previewVideo autoplay playsinline muted class="preview-video"></video>
+    </div>
+    </div>
+
+    <div class="name-row">
+    <input
+        type="text"
+        placeholder="Your display name"
+        [value]="displayName()"
+        (input)="onDisplayNameInput($event)"
+    />
+    <button class="btn-join" (click)="onJoin()" [disabled]="!displayName().trim()">Join Call</button>
+    </div>
+</div>

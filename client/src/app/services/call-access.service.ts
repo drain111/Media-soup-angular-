@@ -1,7 +1,8 @@
 import { Injectable, effect, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { AuthProvidersService } from './auth-providers.service.js';
-import { CallWsService } from './call-ws.service.js';
+import { CallService } from './call.service.js';
+import { JoinAck } from '../models/call.model';
 export enum AccessState {
   /** Shown after auth loading finishes — stays until user is sure they're not allowed */
   Validating = 'validating',
@@ -16,7 +17,7 @@ export enum AccessState {
 @Injectable({ providedIn: 'root' })
 export class CallAccessService {
   private http = inject(HttpClient);
-  private callWs = inject(CallWsService);
+  private callWs = inject(CallService);
   auth = inject(AuthProvidersService);
   readonly state = signal<AccessState>(AccessState.Validating); // neutral — never an error at init
   readonly roomName = signal<string | null>(null);
@@ -44,6 +45,16 @@ export class CallAccessService {
       }
       this.doCheck(code);
     });
+
+    // Once we're already joined (AllowedJoined), a failed re-join must drop
+    // the user to the Error view — otherwise they sit on the in-call screen
+    // with no feedback. This mirrors the old callWs `errorSubject$` behaviour.
+    effect(() => {
+      if (this.state() !== AccessState.AllowedJoined) return;
+      if (this.callWs.errorMsg()) {
+        this.state.set(AccessState.Error);
+      }
+    });
   }
   check(code: string): void {
     // Skip duplicate calls — same code again, don't re-fire HTTP
@@ -56,17 +67,10 @@ export class CallAccessService {
     // Auth still resolving or user just logged in — defer validation until ready
     if (loading) {
       this.isResolving = true;
-      this._pendingCode = code; // <-- add this
+      this._pendingCode = code;
       this.state.set(AccessState.Validating);
       return;
     }
-    //should I redirect or should I show this message??
-    /*const user = this.auth.user();
-    if (!user) {
-      // No session at all — redirect instead of showing page
-      this.router.navigate(['/']);
-      return;
-    }*/
     this.doCheck(code);
   }
   private doCheck(code: string): void {
@@ -76,27 +80,27 @@ export class CallAccessService {
       return;
     }
     this.http.get<{ allowed: boolean; roomName?: string }>('/api/rooms/' + code).subscribe({
-      next: (resp) => {
-        if (!this.auth.user()) {
-          this.state.set(AccessState.NotLoggedIn);
-          return;
-        }
-        this.isResolving = false;
-        this.roomName.set(resp.roomName ?? null);
-        if (resp.allowed) {
-          this.state.set(AccessState.Allowed);   // ✅ go live — user sees prep screen with skeleton behind it for smooth transition
-        } else {
-          this.state.set(AccessState.NotInvited); // ❌ error — no skeleton flash
-        }
-      },
-      error: (err) => {
-        const status = err?.status;
+        next: (resp) => {
+          if (!this.auth.user()) {
+            this.state.set(AccessState.NotLoggedIn);
+            return;
+          }
+          this.isResolving = false;
+          this.roomName.set(resp.roomName ?? null);
+          if (resp.allowed) {
+            this.state.set(AccessState.Allowed);
+          } else {
+            this.state.set(AccessState.NotInvited);
+          }
+        },
+      error: (err: { status?: unknown }) => {
+        const status = typeof err?.status === 'number' ? err.status : null;
         if (!this.auth.user()) {
           this.state.set(AccessState.NotLoggedIn);
         } else if (status === 401 || status === 403) {
-          this.state.set(AccessState.NotInvited);   // ❌ error — no skeleton flash
+          this.state.set(AccessState.NotInvited);
         } else if (status === 404) {
-          this.state.set(AccessState.RoomNotFound); // ❌ error — no skeleton flash
+          this.state.set(AccessState.RoomNotFound);
         } else {
           this.state.set(AccessState.NotInvited);
         }
@@ -104,16 +108,15 @@ export class CallAccessService {
     });
   }
 
-  async startJoin(code: string, displayName: string): Promise<boolean> {
+  async startJoin(code: string, displayName: string): Promise<{ ok: boolean; ack?: JoinAck; error?: string }> {
     this.state.set(AccessState.ConnectingRoom);
-    const success = await this.callWs.joinRoom(code, displayName);
-    if (success && this.auth.user()) {
+    const result = await this.callWs.joinRoom(code, displayName);
+    if (result.ok && result.ack) {
       this.state.set(AccessState.AllowedJoined);
-      return true;
-    } else {
-      const errState = this.callWs.errorMsg() ? AccessState.Error : AccessState.NotInvited;
-      this.state.set(errState);
-      return false;
+      return { ok: true, ack: result.ack };
     }
+    const errState = this.callWs.errorMsg() ? AccessState.Error : AccessState.NotInvited;
+    this.state.set(errState);
+    return { ok: false, error: this.callWs.errorMsg() ?? 'Join failed.' };
   }
 }

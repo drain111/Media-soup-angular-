@@ -190,6 +190,7 @@ export class MediasoupService {
             this.registry.cleanupSocket(socketId);
         } catch (err) {
             this.logger.error(`cleanupSocket(${socketId}) failed: ${String(err)}`);
+            //Propagate that there was an error to other clients?
         }
     }
 

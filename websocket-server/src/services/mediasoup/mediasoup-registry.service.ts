@@ -139,14 +139,7 @@ export class MediasoupRegistryService implements OnModuleInit, OnModuleDestroy {
     async createTransport(roomCode: string, direction: Direction, socketId: string): Promise<ms.WebRtcTransport> {
         await this.getOrCreateRouter(roomCode);
         const forSocket = Array.from(this.transports.values()).filter((e) => e.socketId === socketId && e.direction === direction);
-        //If forSocket[0].transport.closed is true (the old transport died/closed but the entry 
-        // hasn’t been cleaned from the map yet — @close listener is async-registered via .on(), 
-        // so there could be a brief window), this check falls through and creates a second 
-        // transport for the same (socketId, direction) pair — but the stale closed entry is 
-        // still sitting in this.transports under its own (different) id, never cleaned. 
-        // Not catastrophic (it’ll get swept up eventually when cleanupSocket runs, 
-        // since it’s keyed by socketId not transport id), but worth knowing this is 
-        // a theoretical leak window rather than a clean invariant
+        
         if (forSocket.length > 0 && !forSocket[0].transport.closed) return forSocket[0].transport;
         const router = this.routers.get(roomCode);
         const srv = this.webRtcServers.get(roomCode);
@@ -154,13 +147,6 @@ export class MediasoupRegistryService implements OnModuleInit, OnModuleDestroy {
         const transport = await router.createWebRtcTransport({ webRtcServer: srv });
         this.transports.set(transport.id, { transport, socketId, roomCode, direction });
         void transport.on('@close', () => this.transports.delete(transport.id));
-        //slop code
-        /*transport.observer.on('newproducer', (producer: ms.Producer) => {
-            this.producers.set(producer.id, { producer, socketId, roomCode });
-        });
-        transport.observer.on('newconsumer', (consumer: ms.Consumer) => {
-            this.consumers.set(consumer.id, {consumer, socketId, roomCode });
-        });*/
         return transport;
     }
 
@@ -189,7 +175,7 @@ export class MediasoupRegistryService implements OnModuleInit, OnModuleDestroy {
         return e && !e.producer.closed ? e.producer : null;
     }
 
-    getProducerMeta(producerId: string): { socketId: string; roomCode: string } | undefined {
+    getProducerMeta(producerId: string): ProducerEntry | undefined {
         return this.producers.get(producerId);
     }
 

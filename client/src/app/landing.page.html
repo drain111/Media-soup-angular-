@@ -28,8 +28,8 @@
     </div>
 
     @if (showCreateRoomModal) {
-      <div id="createRoomModal" class="modal-overlay" (click)="onDocumentClick($event)">
-        <div class="modal" (click)="$event.stopPropagation()">
+      <div id="createRoomModal" class="modal-overlay">
+        <div class="modal">
           <div class="modal-header">
             <h2>Create Room</h2>
             <button class="modal-close" (click)="showCreateRoomModal = false">&times;</button>

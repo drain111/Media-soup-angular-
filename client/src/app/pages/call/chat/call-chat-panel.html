@@ -1,0 +1,26 @@
+<aside class="chat-panel">
+    <header class="chat-header">Chat</header>
+    <div #chatBody class="chat-body">
+    @if (!chat.messages().length) {
+        <p class="chat-empty">Say something to start the conversation.</p>
+    }
+    @for (message of chat.messages(); track message.id) {
+        @let mine = chat.isMine(message);
+        <div class="chat-bubble" [class.mine]="mine">
+        <span class="chat-author">{{ message.name }}</span>
+        <span class="chat-text">{{ message.text }}</span>
+        <span class="chat-time">{{ formatTime(message.ts) }}</span>
+        </div>
+    }
+    </div>
+    <form class="chat-input" (submit)="sendChat($event)">
+    <input
+        type="text"
+        placeholder="Type a message… (Enter to send)"
+        [value]="chatInput()"
+        (input)="onChatInput($event)"
+        maxlength="500"
+    />
+    <button type="submit" [disabled]="!chatInput().trim()">Send</button>
+    </form>
+</aside>
