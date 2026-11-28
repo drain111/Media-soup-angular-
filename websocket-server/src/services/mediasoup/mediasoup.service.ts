@@ -184,14 +184,17 @@ export class MediasoupService {
         return { ok: true };
     }
 
-    /** Close one socket's transports + producers. Called on every disconnect from the room. */
+    /**
+     * Close one socket's transports + producers. Called on every
+     * disconnect/leave.
+     *
+     * Throws on failure — callers (the gateway) must see the error so they
+     * can announce the socket's departure with that knowledge (e.g. log it
+     * for the admin, or surface it via `exception`) rather than silently
+     * announcing `leftRoom` as if everything were clean.
+     */
     cleanupSocket(socketId: string): void {
-        try {
-            this.registry.cleanupSocket(socketId);
-        } catch (err) {
-            this.logger.error(`cleanupSocket(${socketId}) failed: ${String(err)}`);
-            //Propagate that there was an error to other clients?
-        }
+        this.registry.cleanupSocket(socketId);
     }
 
     /** Destroy all media state + router + webRtcServer for a room. The gateway calls this only when the room becomes empty. */

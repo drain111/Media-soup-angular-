@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { RedisRoomStore, REDIS_SESSION_TTL_SECONDS } from './redis-room-store.service.js';
 import { REDIS_NAMESPACE } from '../config/redis.config.js';
 import { type ChatMessage } from '../schemas/chat.schema.js';

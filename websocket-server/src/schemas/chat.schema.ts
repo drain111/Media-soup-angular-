@@ -1,11 +1,5 @@
 import { z } from 'zod';
-
-// Plain-text only: strip control chars, angle brackets (no HTML), collapse
-// whitespace. The .min(1, '...') checks run AFTER this transform, so an
-// empty/HTML-only payload fails validation with a real message instead of a
-// bare `if (!text)` throw on the server side.
-const stripText = (s: string) =>
-  s.replace(/[\u0000-\u001F\u007F\u00A0<>]/g, '').replace(/\s+/g, ' ').trim();
+import { stripText } from '../utils/utils.js';
 
 export const MAX_CHAT_TEXT = 500;
 
