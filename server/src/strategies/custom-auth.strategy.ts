@@ -20,11 +20,10 @@ export class CustomAuthProvider implements AuthProvider {
       //this one shouldn't happen, we did this check before, but just in case
       throw new Error('CustomAuthProvider: missing clientId, clientSecret, redirectUri, or issuer');
     }
-  }
-
-  /** Call once at startup so a bad issuer/config fails fast instead of on first login. */
-  async init(): Promise<void> {
-    await this.getDiscovery();
+    // Prewarm discovery the same way GoogleAuthProvider does, so a bad issuer
+    // (typo / unreachable endpoint) is visible at request time with a sensible
+    // "discovery failed" message rather than a hang or a generic 500.
+    void this.getDiscovery().catch(() => {});
   }
 
   private getDiscovery(): Promise<DiscoveryEndpoint> {

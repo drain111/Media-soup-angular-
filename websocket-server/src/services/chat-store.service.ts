@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { RedisRoomStore, REDIS_SESSION_TTL_SECONDS } from './redis-room-store.service.js';
-import { REDIS_NAMESPACE } from '../config/redis.config.js';
+import { RedisRoomStore } from './redis-room-store.service.js';
+import { getRedisNamespace, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
 import { type ChatMessage } from '../schemas/chat.schema.js';
 
-const CHAT_LIST_PREFIX = `${REDIS_NAMESPACE}chat:`;
-const ROOM_HASH_PREFIX = `${REDIS_NAMESPACE}room:`;
+const NAMESPACE = getRedisNamespace();
+const CHAT_LIST_PREFIX = `${NAMESPACE}chat:`;
+const ROOM_HASH_PREFIX = `${NAMESPACE}room:`;
 // Rolling window: a late joiner still gets context but old chatter doesn't
 // pile up in Redis.
 const MAX_MESSAGES = 200;

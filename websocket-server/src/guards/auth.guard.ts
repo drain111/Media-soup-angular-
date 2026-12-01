@@ -1,8 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { jwtVerify } from 'jose';
 import { Socket } from 'socket.io';
-import { SessionUser } from '../domain/session-user.js';
-const isProd = () => process.env['NODE_ENV'] === 'production';
+import { getSessionSecret, type SessionUser } from '@mediasoup/shared';
 
 const logger = new Logger('AuthGuard');
 
@@ -11,9 +10,7 @@ export class AuthGuard {
   private readonly key: Uint8Array;
 
   constructor() {
-    const secret = process.env['SESSION_SECRET'] ?? (isProd() ? '' : 'dev-only-secret-change-me-0123456789abcdef');
-    if (secret.length < 32) throw new Error('SESSION_SECRET must be set (at least 32 characters)');
-    this.key = new TextEncoder().encode(secret);
+    this.key = getSessionSecret();
   }
 
   async verify(token: string): Promise<SessionUser | undefined> {
@@ -30,11 +27,21 @@ export class AuthGuard {
   }
 
   getToken(socket: Socket): string | null {
+    // `auth` is in-memory and never serialized into logs / URL bars /
+    // Referer headers — that's the only credential path that should be
+    // live in production.
+    //
+    // The `query.token` fallback was for the "share a URL" learning flow.
+    // Anything that lands in the query string is visible in server access
+    // logs, browser history, and Referer headers, so a long-lived 8h JWT
+    // there is a leak. Enable it only in dev via `WS_ALLOW_QUERY_TOKEN=1`.
     const auth = socket.handshake.auth as Record<string, string> | undefined;
     if (auth?.token) return auth.token;
 
-    const query = socket.handshake.query as Record<string, string>;
-    if (query.token) return query.token;
+    if (process.env['NODE_ENV'] !== 'production' && process.env['WS_ALLOW_QUERY_TOKEN'] === '1') {
+      const query = socket.handshake.query as Record<string, string>;
+      if (query.token) return query.token;
+    }
 
     return null;
   }

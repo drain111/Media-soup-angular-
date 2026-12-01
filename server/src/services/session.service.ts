@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { SignJWT, jwtVerify } from 'jose';
 import type { CookieOptions } from 'express';
+import { getSessionSecret } from '@mediasoup/shared';
 import type { AuthenticatedUser } from '../domain/auth-provider.js';
 import type { SessionUser } from '../domain/session-user.js';
 
@@ -18,9 +19,7 @@ export class SessionService {
   private readonly key: Uint8Array;
 
   constructor() {
-    const secret = process.env['SESSION_SECRET'] ?? (isProd() ? '' : 'dev-only-secret-change-me-0123456789abcdef');
-    if (secret.length < 32) throw new Error('SESSION_SECRET must be set (at least 32 characters)');
-    this.key = new TextEncoder().encode(secret);
+    this.key = getSessionSecret();
   }
 
   create(user: AuthenticatedUser): Promise<string> {

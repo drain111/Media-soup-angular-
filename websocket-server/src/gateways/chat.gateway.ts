@@ -7,12 +7,10 @@ import {
 import type { Socket } from 'socket.io';
 import { UseGuards, HttpException } from '@nestjs/common';
 import { InRoomGuard } from '../guards/in-room.guard.js';
-import { SessionUser } from '../domain/session-user.js';
+import { type SessionUser, ZodValidationPipe, stripText } from '@mediasoup/shared';
 import { ChatStore } from '../services/chat-store.service.js';
 import { RateLimiterService } from '../services/rate-limiter.service.js';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import { chatSendSchema, type ChatMessage } from '../schemas/chat.schema.js';
-import { stripText } from '../utils/utils.js';
 
 /**
  * Owns the `chat:send` event on the wire and the per-socket rate limit that
@@ -56,6 +54,9 @@ export class ChatGateway {
     // in RoomGateway), and `sender.name` came from the session token.
     // Defense-in-depth: strip again before broadcasting, in case any path
     // populated `displayName` outside the join pipeline.
+    //we also can't pass this into another zod pipe because, 1 it would be wasteful as said it was passed before 
+    // 2 it's inside the socket object, we would have to pass the whole Socket object, and only do some? validation on it?
+    //this is shorter
     const rawName =
       (socket.data.displayName as string | undefined) ??
       ((sender.name ?? '') || sender.loginKey);

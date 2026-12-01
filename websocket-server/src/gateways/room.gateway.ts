@@ -13,11 +13,10 @@ import { AuthGuard } from '../guards/auth.guard.js';
 import { RedisGuard } from '../guards/redis.guard.js';
 import { Logger, UseGuards, UsePipes } from '@nestjs/common';
 import { RoomJoinData } from '../dto/roomJoin.dto.js';
-import { SessionUser } from '../domain/session-user.js';
+import { type SessionUser, ZodValidationPipe } from '@mediasoup/shared';
 import { MediasoupService } from '../services/mediasoup/mediasoup.service.js';
 import { ChatStore } from '../services/chat-store.service.js';
 import { RateLimiterService } from '../services/rate-limiter.service.js';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import { joinRoomInput } from '../schemas/joinRoom.schema.js';
 import type { ChatMessage } from '../schemas/chat.schema.js';
 

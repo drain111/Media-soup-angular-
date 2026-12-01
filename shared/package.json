@@ -1,0 +1,25 @@
+{
+  "name": "@mediasoup/shared",
+  "version": "0.0.1",
+  "description": "Code shared between the HTTP server and the websocket server: session-secret handling, small pure utils, the common Redis config shape, and the AccessCheck type.",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@nestjs/common": "^12.2.0",
+    "zod": "^4.0.0"
+  }
+}

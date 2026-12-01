@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { stripText } from '../utils/utils.js';
+import { stripText } from '@mediasoup/shared';
 
 export const MAX_CHAT_TEXT = 500;
 

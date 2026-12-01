@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { stripText } from '../utils/utils.js';
+import { stripText } from '@mediasoup/shared';
 
 // Server-generated room codes are 32-char uppercase hex; 50 gives headroom
 // without letting a client smuggle in an arbitrarily long string that becomes

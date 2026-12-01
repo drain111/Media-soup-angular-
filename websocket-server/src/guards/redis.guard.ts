@@ -1,6 +1,6 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException, BadRequestException, NotFoundException, GoneException } from '@nestjs/common';
 import { RedisRoomStore } from '../services/redis-room-store.service.js';
-import { SessionUser } from '../domain/session-user.js';
+import { type SessionUser } from '@mediasoup/shared';
 import type { JoinRoomInput } from '../schemas/joinRoom.schema.js';
 
 @Injectable()

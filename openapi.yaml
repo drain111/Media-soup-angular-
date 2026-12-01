@@ -228,14 +228,17 @@ components:
   schemas:
     User:
       type: object
-      required: [loginKey, name]
+      required: [id, loginKey]
       properties:
-        loginKey:   { type: string }
-        name:    { type: string }
-        picture:
+        id:
           type: string
-          format: uri
-          description: Google profile picture URL
+          description: "<provider>:<subject>" — the stable, opaque session identity.
+        loginKey:
+          type: string
+          description: Lower-cased login key used in room invites.
+        name:
+          type: string
+          description: Display name for the user (omitted when the OAuth provider did not return one).
 
     RoomResponse:
       allOf:
@@ -254,15 +257,20 @@ components:
 
     CreateRoomRequest:
       type: object
-      required: [roomName, inviteloginKeys]
+      required: [roomName]
       properties:
         roomName:
           type: string
-          description: Display name for the room
-        inviteloginKeys:
+          minLength: 1
+          maxLength: 200
+          description: Display name for the room (sanitized: control chars + angle brackets stripped, whitespace collapsed).
+        loginKeys:
           type: array
           items: { type: string }
-          description: loginKeys whitelist of allowed participants
+          description: >-
+            Optional whitelist of participant loginKey strings allowed into the
+            room (sanitized per entry; non-string entries are rejected, and no
+            more than 100 entries are kept). Omit to create a host-only room.
 
     CreateRoomResponse:
       allOf:

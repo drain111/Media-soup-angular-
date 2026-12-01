@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { Redis } from 'ioredis';
-import { generateRoomCode } from '../src/utils/utils.js';
-import { RedisSessionStore, REDIS_SESSION_TTL_SECONDS } from '../src/services/redis-store.service.js';
+import { generateRoomCode, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
+import { RedisSessionStore } from '../src/services/redis-store.service.js';
 
 describe('RedisStore', () => {
   let redis: Redis;

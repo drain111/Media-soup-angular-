@@ -4,7 +4,8 @@
   "workspaces": [
     "client",
     "server",
-    "websocket-server"
+    "websocket-server",
+    "shared"
   ],
   "scripts": {
     "dev:server": "npm run dev -w server",
@@ -12,8 +13,9 @@
     "dev:ws": "npm run dev -w websocket-server",
 
     "dev": "concurrently -k -n \"CLIENT,SERVER, WS\" -c \"blue,green,red\" \"npm run dev:client\" \"npm run dev:server\" \"npm run dev:ws\"",
+    "build:shared": "npm run build -w shared",
     "build:client": "npm run build -w client",
-    "build:server": "npm run build -w server",
+    "build:server": "npm run build:shared && npm run build -w server",
     "build": "npm run build:client && npm run build:server",
     "start": "npm run start -w server",
     "start:prod-linux": " node -r dotenv/config server/dist/main.js dotenv_config_path=.env.production",

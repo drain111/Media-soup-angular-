@@ -12,8 +12,13 @@ export class SessionController {
   /** Who is logged in? 401 when there is no valid login cookie. */
   @Get()
   @UseGuards(SessionGuard)
-  current(@CurrentUser() user: SessionUser): SessionUser {
-    return user;
+  current(@CurrentUser() user: SessionUser): { id: string; loginKey: string; name?: string } {
+    // The guard sets `user.token` to the signed cookie so /api/session/token can
+    // hand it back. Project it out of the `current` response: the same-origin
+    // client never needs it here (it calls /api/session/token directly), and
+    // exposing it is a leak — any script reading this response can replay it.
+    const { id, loginKey, name } = user;
+    return { id, loginKey, name };
   }
 
   /** Get the session token (for WebSocket JWT auth). 401 when not logged in. */

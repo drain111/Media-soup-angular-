@@ -1,11 +1,10 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
-import { getRedisConfig, REDIS_NAMESPACE } from '../config/redis.config.js';
-import { AccessCheck } from '../domain/session-user.js';
+import { getRedisConfig, getRedisNamespace, type AccessCheck, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
 
-export const REDIS_SESSION_TTL_SECONDS = 8 * 60 * 60;
-const ROOM_HASH_KEY_PREFIX = `${REDIS_NAMESPACE}room:`;
-const SESSION_INDEX_PREFIX = `${REDIS_NAMESPACE}session-index:`;
+const NAMESPACE = getRedisNamespace();
+const ROOM_HASH_KEY_PREFIX = `${NAMESPACE}room:`;
+const SESSION_INDEX_PREFIX = `${NAMESPACE}session-index:`;
 
 @Injectable()
 export class RedisRoomStore implements OnModuleInit, OnModuleDestroy {
@@ -14,17 +13,9 @@ export class RedisRoomStore implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     const config = getRedisConfig();
-    this.client = new Redis({
-      host: config.host,
-      port: config.port,
-      password: config.password,
-      db: config.db,
-      retryStrategy: (times) => Math.min(times * 200, 2000),
-      maxRetriesPerRequest: 3,
-    });
+    this.client = new Redis(config);
     this.client.on('error', (err) => {
       this.logger.error(`Redis error: ${err.message}`, err.stack);
-
     });
   }
 

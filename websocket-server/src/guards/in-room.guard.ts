@@ -1,6 +1,6 @@
 import { BadRequestException, CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Socket } from 'socket.io';
-import { SessionUser } from '../domain/session-user.js';
+import { type SessionUser } from '@mediasoup/shared';
 
 /**
  * For mediasoup handlers. Checks that the calling socket has already run

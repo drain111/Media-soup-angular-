@@ -1,13 +1,16 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { AccessCheck, SessionStore } from '../domain/ports.js';
-import { parseNonNegativeInt } from '../utils/utils.js';
+import { getRedisConfig, getRedisNamespace, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
 
 //TODO let's leave it like this until everythign is implemented. Then we are cheanging into redisom in case I leave this forever getting dust in my github and i want to come back in the future, that phrase above is clearer to understand
-export const REDIS_SESSION_TTL_SECONDS = 8 * 60 * 60;
-const NAMESPACE = process.env['REDIS_NAMESPACE'] ? `${process.env['REDIS_NAMESPACE']}:` : '';
+const NAMESPACE = getRedisNamespace();
 const ROOM_HASH_KEY_PREFIX = `${NAMESPACE}room:`;
 const SESSION_INDEX_PREFIX = `${NAMESPACE}session-index:`;
+// Atomic code-reservation key (a string, separate from the `room:` hash so an
+// existing hash never collides with a `SET`). Claimed with NX so the creation
+// path is race-free (see tryCreate).
+const ROOM_CLAIM_KEY_PREFIX = `${NAMESPACE}room-claim:`;
 
 @Injectable()
 export class RedisSessionStore implements SessionStore, OnModuleInit, OnModuleDestroy {
@@ -16,18 +19,8 @@ export class RedisSessionStore implements SessionStore, OnModuleInit, OnModuleDe
   constructor() {}
 
   async onModuleInit(): Promise<void> {
-    const host = process.env['REDIS_HOST'] || 'localhost';
-    const port = parseNonNegativeInt(process.env['REDIS_PORT'], 6379);
-    const db = parseNonNegativeInt(process.env['REDIS_DB'], 0);
-    const password = process.env['REDIS_PASSWORD'] || undefined;
-    this.client = new Redis({
-      host: host,
-      port: port,
-      password: password,
-      db,
-      retryStrategy: (times) => Math.min(times * 200, 2000),
-      maxRetriesPerRequest: parseNonNegativeInt(process.env['REDIS_MAX_RETRIES'], 3),
-    });
+    const cfg = getRedisConfig();
+    this.client = new Redis(cfg);
     this.client.on('error', (err) => {
       this.logger.error(`Redis error: ${err.message}`);
     });
@@ -50,28 +43,57 @@ export class RedisSessionStore implements SessionStore, OnModuleInit, OnModuleDe
     data: { code: string; hostParticipantId: string; expiresAt: number; roomName: string },
     invites: string[],
     ttlSeconds: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (ttlSeconds <= 0) {
       throw new Error('ttlSeconds must be positive');
     }
+    // Atomic claim: reserve the code first (SET NX). Two concurrent creators of
+    // the same random 6-char code now cannot both win — the loser gets `null`
+    // from SET and re-generates instead of HSET-overwriting the winner.
+    const claimed = await this.tryCreate(data.code, ttlSeconds);
+    if (claimed === null) return false;
+
     const key = `${ROOM_HASH_KEY_PREFIX}${data.code}`;
     const indexKey = `${SESSION_INDEX_PREFIX}${sessionId}`;
-    const multi = this.client.multi();
-    multi.hset(key, {
-      sessionId,
-      code: data.code,
-      hostParticipantId: data.hostParticipantId,
-      expiresAt: String(data.expiresAt),
-      roomName: data.roomName,
-      loginKeys: JSON.stringify(invites),
-    });
-    multi.set(indexKey, data.code, 'EX', ttlSeconds); // same TTL, kept in sync
-    multi.expire(key, ttlSeconds);
-    const results = await multi.exec();
-    if (results?.some(([err]) => err)) {
-      const errors = results.filter(([err]) => err).map(([err]) => err?.message);
-      throw new Error(`Redis transaction failed: ${errors.join(', ')}`);
+    try {
+      const multi = this.client.multi();
+      multi.hset(key, {
+        sessionId,
+        code: data.code,
+        hostParticipantId: data.hostParticipantId,
+        expiresAt: String(data.expiresAt),
+        roomName: data.roomName,
+        loginKeys: JSON.stringify(invites),
+      });
+      multi.set(indexKey, data.code, 'EX', ttlSeconds); // same TTL, kept in sync
+      multi.expire(key, ttlSeconds);
+      const results = await multi.exec();
+      if (results?.some(([err]) => err)) {
+        const errors = results.filter(([err]) => err).map(([err]) => err?.message);
+        throw new Error(`Redis transaction failed: ${errors.join(', ')}`);
+      }
+    } catch (err) {
+      // The claim was already set by tryCreate above. If the room write failed
+      // for any reason, the code would otherwise be wedged until the claim's
+      // TTL expires (up to SESSION_TTL) — and the next retry for this code would
+      // see the stale claim and return `false` to the caller. Release it here so
+      // the code can be retried (or claimed by a different creator) immediately.
+      void this.client.del(`${ROOM_CLAIM_KEY_PREFIX}${data.code}`).catch(() => {});
+      throw err;
     }
+    return true;
+  }
+
+  /**
+   * Atomically reserve `code` by claiming a throwaway string key with `SET NX`.
+   * Returns `true` when this caller owns the code, `null` when another creator
+   * claimed it first (callers should regenerate). The claim TTL mirrors the
+   * room TTL so a stale claim from a crashed creator is eventually swept.
+   */
+  async tryCreate(code: string, ttlSeconds: number): Promise<boolean | null> {
+    const claimKey = `${ROOM_CLAIM_KEY_PREFIX}${code}`;
+    const result = await this.client.set(claimKey, 'claimed', 'EX', ttlSeconds, 'NX');
+    return result === 'OK' ? true : null;
   }
 
   async get(code: string): Promise<{ sessionId: string; code: string; hostParticipantId: string; roomName: string; invites: Set<string>; expiresAt: number } | null> {
