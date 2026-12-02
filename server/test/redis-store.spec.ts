@@ -1,17 +1,22 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { Redis } from 'ioredis';
-import { generateRoomCode, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
+import { generateRoomCode, REDIS_SESSION_TTL_SECONDS, parseNonNegativeInt } from '@mediasoup/shared';
 import { RedisSessionStore } from '../src/services/redis-store.service.js';
 
 describe('RedisStore', () => {
   let redis: Redis;
   let store: RedisSessionStore;
-  const db = Number(process.env['REDIS_DB']) ?? 2; // use a separate DB for tests
+  // Separate DB for tests so we never write into the app's data.
+  // parseNonNegativeInt (the same helper shared/redis.ts uses) treats
+  // undefined AND "not-a-valid-int" (e.g. "0x0", "db:0") as "use the fallback",
+  // whereas `Number(x) ?? 2` would let NaN slip through and Redis would reject
+  // `SELECT NaN`.
+  const db = parseNonNegativeInt(process.env['REDIS_DB'], 2);
 
   beforeAll(async () => {
     redis = new Redis({
       host: process.env['REDIS_HOST'] ?? 'localhost',
-      port: Number(process.env['REDIS_PORT']) ?? 6379,
+      port: parseNonNegativeInt(process.env['REDIS_PORT'], 6379),
       db,
       maxRetriesPerRequest: 3,
     });

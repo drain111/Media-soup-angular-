@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { BadRequestException, Controller, Get, HttpStatus, Param, Query, Redirect, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { CallbackQueryDto } from '../../dto/callback-query.dto.js';
 import { AuthService } from '../../services/auth.service.js';
@@ -28,16 +29,26 @@ export class AuthController {
     return this.authService.getProviders();
   }
 
+  /**
+   * Pre-auth surface: no login cookie, no user identity to key on — only the
+   * client's IP. An anonymous hit can't be distinguished from a real
+   * login-start, so the tighter per-IP budget here is the only thing that
+   * stops a hammer loop from exhausting the auth provider's external calls.
+   */
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Get(':provider/login-url')
   async getLoginUrl(@Param('provider') providerId: string, @Res({ passthrough: true }) res: Response) {
     return { url: await this.begin(providerId, res) };
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Get(':provider/redirect')
   @Redirect()
   async redirect(@Param('provider') providerId: string, @Res({ passthrough: true }) res: Response) {
     return { url: await this.begin(providerId, res), statusCode: HttpStatus.FOUND };
   }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Redirect('/', HttpStatus.FOUND)
   @Get(':provider/callback')
   async callback(

@@ -11,7 +11,6 @@
     "dev:server": "npm run dev -w server",
     "dev:client": "npm run start -w client",
     "dev:ws": "npm run dev -w websocket-server",
-
     "dev": "concurrently -k -n \"CLIENT,SERVER, WS\" -c \"blue,green,red\" \"npm run dev:client\" \"npm run dev:server\" \"npm run dev:ws\"",
     "build:shared": "npm run build -w shared",
     "build:client": "npm run build -w client",
@@ -30,6 +29,7 @@
     "@angular/compiler": "^22.2.1",
     "@angular/platform-server": "^22.2.3",
     "@nestjs/platform-socket.io": "^12.2.0",
+    "@nestjs/throttler": "^6.8.0",
     "@nestjs/websockets": "^12.2.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
