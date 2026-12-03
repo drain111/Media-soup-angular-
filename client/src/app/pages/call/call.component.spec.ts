@@ -41,7 +41,7 @@ describe('CallComponent', () => {
             leaveRoom: () => undefined,
           },
         },
-        { provide: CallMediaService, useValue: { stop: () => undefined } },
+        { provide: CallMediaService, useValue: { stop: () => undefined, localScreenSharing: () => false } },
         { provide: CallChatService, useValue: { messages: () => [], send: () => undefined } },
         { provide: SocketGatewayService, useValue: {} },
       ],

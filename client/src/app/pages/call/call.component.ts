@@ -42,6 +42,7 @@ export class CallComponent implements OnDestroy {
   /** Local UI state for the mute/camera toggles (the media service is source of truth for the wire). */
   readonly micOn = signal(true);
   readonly camOn = signal(true);
+  readonly screenOn = signal(false);
   /** Exposed so the template's `@switch` can name the states. */
   readonly AccessState = AccessState;
   /** Join-error message surfaced in the `error` case (from `CallService.errorMsg`). */
@@ -49,6 +50,7 @@ export class CallComponent implements OnDestroy {
 
   private skeletonTimer: ReturnType<typeof setTimeout> | null = null;
   private joinInflight = false;
+  private screenInflight = false;
   /** Named viewChild so the View can stop the preview's camera/mic tracks before the call starts. */
   readonly preview = viewChild.required<CallPreviewComponent>('preview');
 
@@ -56,6 +58,14 @@ export class CallComponent implements OnDestroy {
     const code = this.route.snapshot.queryParams['code'] as string ?? '';
     this.roomCode.set(code);
     this.access.check(code);
+
+    // Keep the UI flag in sync when the media layer stops the share itself
+    // (e.g. the browser's Esc / tab-close stopped the display stream).
+    effect(() => {
+      if (!this.media.localScreenSharing() && this.screenOn()) {
+        this.screenOn.set(false);
+      }
+    });
 
     // Skeleton only while the access check is still in flight.
     effect(() => {
@@ -132,6 +142,29 @@ export class CallComponent implements OnDestroy {
     const next = !this.camOn();
     this.camOn.set(next);
     this.media.toggleCamera(!next);
+  }
+
+  async onToggleScreenShare(): Promise<void> {
+    if (this.screenInflight) return;
+    this.screenInflight = true;
+    try {
+      if (this.screenOn()) {
+        this.media.stopScreenShare();
+        this.screenOn.set(false);
+        return;
+      }
+      await this.media.startScreenShare();
+      this.screenOn.set(true);
+    } catch (err) {
+      // A denied getDisplayMedia prompt surfaces as NotAllowedError — leave
+      // the UI in the "not sharing" state and report via the existing error path.
+      const message = err instanceof DOMException && err.name === 'NotAllowedError'
+        ? 'Screen share permission was denied.'
+        : err instanceof Error ? err.message : 'Failed to start screen share.';
+      this.media.error.set(message);
+    } finally {
+      this.screenInflight = false;
+    }
   }
 
   onLeave(): void {

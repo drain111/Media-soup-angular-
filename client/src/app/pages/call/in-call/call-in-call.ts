@@ -32,10 +32,13 @@ export class CallInCallComponent {
   /** Parent's micOn / camOn signals. */
   readonly micOn = input.required<boolean>();
   readonly camOn = input.required<boolean>();
+  readonly screenOn = input.required<boolean>();
 
   /** Fired when the user clicks Mute / Camera. */
   readonly toggleMute = output<void>();
   readonly toggleCamera = output<void>();
+  /** Fired when the user clicks Share screen. */
+  readonly toggleScreenShare = output<void>();
   /** Fired when the user clicks Leave. */
   readonly leave = output<void>();
 
@@ -62,5 +65,22 @@ export class CallInCallComponent {
   streamFor(socketId: string): MediaStream | null {
     if (socketId === this.myId()) return this.media.localPreviewStream() ?? null;
     return this.media.remotePeers().find((p) => p.socketId === socketId)?.stream ?? null;
+  }
+
+  /** The local screen-share preview (the sharer's own second tile). */
+  localScreenStream(): MediaStream | null {
+    if (!this.screenOn()) return null;
+    return this.media.localScreenStreamPreview();
+  }
+
+  /** Enter/exit native fullscreen on a remote screen-share tile by element id. */
+  toggleScreenFullscreen(id: string): void {
+    const video = document.getElementById(id) as HTMLVideoElement | null;
+    if (!video) return;
+    if (document.fullscreenElement === video) {
+      void document.exitFullscreen?.();
+    } else {
+      void video.requestFullscreen?.();
+    }
   }
 }

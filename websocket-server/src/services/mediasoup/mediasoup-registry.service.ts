@@ -179,6 +179,28 @@ export class MediasoupRegistryService implements OnModuleInit, OnModuleDestroy {
         return this.producers.get(producerId);
     }
 
+    /**
+     * Close one producer and every consumer of it. The registry bookkeeping
+     * (`producers` map removal, `consumers` map removal) happens via the
+     * existing `@close` / `producerclose` handlers; the broadcast to the
+     * room is the service's job (it has socket access).
+     */
+    closeProducer(producerId: string): { ok: boolean } {
+        const entry = this.producers.get(producerId);
+        if (!entry || entry.producer.closed) return { ok: false };
+
+        for (const [consumerId, ce] of Array.from(this.consumers.entries())) {
+            if (!ce.consumer.closed && ce.consumer.producerId === producerId) {
+                ce.consumer.close();
+                this.consumers.delete(consumerId);
+            }
+        }
+
+        entry.producer.close();
+        this.producers.delete(producerId);
+        return { ok: true };
+    }
+
     addConsumer(consumer: ms.Consumer, socketId: string, roomCode: string): void {
         this.consumers.set(consumer.id, { consumer, socketId, roomCode });
         void consumer.on('producerclose', () => this.consumers.delete(consumer.id));

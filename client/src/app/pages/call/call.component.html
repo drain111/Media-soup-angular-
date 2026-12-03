@@ -72,8 +72,10 @@
     <app-call-in-call
       [micOn]="micOn()"
       [camOn]="camOn()"
+      [screenOn]="screenOn()"
       (toggleMute)="onToggleMute()"
       (toggleCamera)="onToggleCamera()"
+      (toggleScreenShare)="onToggleScreenShare()"
       (leave)="onLeave()"
     />
   }

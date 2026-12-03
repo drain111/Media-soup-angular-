@@ -1,6 +1,8 @@
 <main class="in-call">
     <div class="in-call-grid">
         <div class="in-call-main">
+            @let localScreen = localScreenStream();
+            <div class="peer-cluster">
             <div class="self-tile">
                 <video #selfVideo autoplay playsinline [muted]="'muted'" [srcObject]="streamFor(myId())" class="self-video"></video>
                 @if (!camOn()) {
@@ -8,31 +10,66 @@
                 }
                 <span class="tile-name">{{ auth.user()?.name ?? '' }}</span>
             </div>
+            @if (screenOn() && localScreen) {
+                <div class="self-tile screen-share-tile">
+                    <video id="self-screen" autoplay playsinline muted [srcObject]="localScreen" class="self-video screen-share-video"></video>
+                    <span class="badge sharing-badge">Sharing</span>
+                    <button class="btn-fullscreen" aria-label="Fullscreen screen share" (click)="toggleScreenFullscreen('self-screen')">
+                        <svg viewBox="0 0 24 24" fill="none" width="16" height="16">
+                            <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" stroke="#fff" stroke-width="1.5"/>
+                        </svg>
+                    </button>
+                </div>
+            }
+            </div>
             <span class="connection-count">{{ connected() }} {{ connected() === 1 ? 'person' : 'people' }} connected</span>
 
             @for (peer of peers(); track peer.id) {
                 @if (peer.id !== myId()) {
                     @let media = mediaFor(peer.id);
-                    <div class="self-tile">
+                    <div class="peer-cluster">
                     @if (media?.hasVideo && media?.cameraOn) {
+                        <div class="self-tile">
                         <video [id]="'remote-' + peer.id" autoplay playsinline muted [srcObject]="streamFor(peer.id)" class="self-video"></video>
+                        <span class="tile-name">{{ peer.name }}</span>
+                        @if (media?.hasAudio && media.muted) {
+                            <span class="mic-dot muted"></span>
+                            <span class="badge muted-badge">Muted</span>
+                        } @else if (media?.hasAudio && !media.muted) {
+                            <span class="mic-dot"></span>
+                        } @else if (!media?.hasAudio) {
+                            <span class="badge no-audio-badge">No audio</span>
+                        }
+                        </div>
                     } @else {
+                        <div class="self-tile">
                         <div class="tile-cover">{{ (peer.name ?? '?') | slice: 0:1 | uppercase }}</div>
                         @if (media?.hasVideo && !media?.cameraOn) {
                         <span class="badge cam-off-badge">Camera off</span>
                         }
+                        <span class="tile-name">{{ peer.name }}</span>
+                        @if (media?.hasAudio && media.muted) {
+                            <span class="mic-dot muted"></span>
+                            <span class="badge muted-badge">Muted</span>
+                        } @else if (!media?.hasAudio) {
+                            <span class="badge no-audio-badge">No audio</span>
+                        }
+                        </div>
                     }
                     @if (media?.hasAudio) {
                         <audio [id]="'remote-' + peer.id + '-audio'" autoplay [srcObject]="streamFor(peer.id)"></audio>
                     }
-                    <span class="tile-name">{{ peer.name }}</span>
-                    @if (media?.hasAudio && media.muted) {
-                        <span class="mic-dot muted"></span>
-                        <span class="badge muted-badge">Muted</span>
-                    } @else if (media?.hasAudio && !media.muted) {
-                        <span class="mic-dot"></span>
-                    } @else if (!media?.hasAudio) {
-                        <span class="badge no-audio-badge">No audio</span>
+                    @if (media?.sharingScreen && media?.screenStream) {
+                    @let screenStream = media.screenStream;
+                        <div class="self-tile screen-share-tile">
+                            <video [id]="'remote-' + peer.id + '-screen'" autoplay playsinline muted [srcObject]="screenStream" class="self-video screen-share-video"></video>
+                            <span class="badge sharing-badge">Screen share</span>
+                            <button class="btn-fullscreen" aria-label="Fullscreen screen share" (click)="toggleScreenFullscreen('remote-' + peer.id + '-screen')">
+                                <svg viewBox="0 0 24 24" fill="none" width="16" height="16">
+                                    <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" stroke="#fff" stroke-width="1.5"/>
+                                </svg>
+                            </button>
+                        </div>
                     }
                     </div>
                 }
@@ -61,6 +98,22 @@
             <line x1="3" y1="3" x2="21" y2="21" stroke="#f44336" stroke-width="2"/>
         }
         </svg>
+    </button>
+    <button class="btn-control" [class.sharing]="screenOn()" (click)="toggleScreenShare.emit()" [attr.aria-pressed]="screenOn()" aria-label="Share screen">
+        @if (screenOn()) {
+            <svg class="mic-icon" viewBox="0 0 24 24" fill="none" width="24" height="24">
+            <rect x="3" y="4" width="18" height="13" rx="2" stroke="#fff" stroke-width="1.5"/>
+            <line x1="12" y1="17" x2="12" y2="21" stroke="#fff" stroke-width="1.5"/>
+            <rect x="9" y="19" width="6" height="1.5" rx="0.75" fill="#fff"/>
+            <line x1="5" y1="6" x2="19" y2="15" stroke="#f44336" stroke-width="2"/>
+            </svg>
+        } @else {
+            <svg class="mic-icon" viewBox="0 0 24 24" fill="none" width="24" height="24">
+            <rect x="3" y="4" width="18" height="13" rx="2" stroke="#fff" stroke-width="1.5"/>
+            <line x1="12" y1="17" x2="12" y2="21" stroke="#fff" stroke-width="1.5"/>
+            <rect x="9" y="19" width="6" height="1.5" rx="0.75" fill="#fff"/>
+            </svg>
+        }
     </button>
     <button class="btn-control btn-leave" (click)="onLeave()">
         <svg viewBox="0 0 24 24" fill="none" width="24" height="24">

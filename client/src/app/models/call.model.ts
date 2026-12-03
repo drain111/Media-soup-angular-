@@ -94,6 +94,10 @@ export interface PauseResumeCmd {
   paused: boolean;
 }
 
+export interface CloseProducerCmd {
+  producerId: string;
+}
+
 export interface ChatSendCmd {
   text: string;
 }
@@ -115,6 +119,12 @@ export interface PauseStateEvent {
   producerSocketId: string;
   kind: 'audio' | 'video';
   paused: boolean;
+}
+
+/** `producerClosed` broadcast — a peer closed a single producer (e.g. stopped a screen share). */
+export interface ProducerClosedEvent {
+  producerId: string;
+  producerSocketId: string;
 }
 
 /** `leftRoom` broadcast — a peer's socket id. */

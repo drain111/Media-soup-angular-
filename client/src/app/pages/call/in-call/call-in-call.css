@@ -27,6 +27,11 @@
     align-items: center;
     min-width: 0;
 }
+.peer-cluster {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+}
 .self-tile {
     position: relative;
     width: min(420px, 90vw);
@@ -34,6 +39,36 @@
     background: #2a2a4e;
     border-radius: 8px;
     overflow: hidden;
+}
+.screen-share-tile {
+    border: 2px solid #4a4a8e;
+}
+.screen-share-video {
+    object-fit: contain;
+    background: #000;
+}
+.sharing-badge {
+    background: rgba(74,74,142,.9);
+}
+.btn-fullscreen {
+    position: absolute;
+    right: .5rem;
+    bottom: .5rem;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 6px;
+    border: 1px solid #3a3a5e;
+    background: rgba(0,0,0,.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.btn-fullscreen:hover {
+    background: rgba(0,0,0,.75);
+}
+.btn-control.sharing {
+    background: #4CAF50;
 }
 .self-video {
     width: 100%;

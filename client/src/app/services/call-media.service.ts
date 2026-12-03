@@ -8,6 +8,7 @@ import {
   JoinAck,
   NewProducerEvent,
   PauseStateEvent,
+  ProducerClosedEvent,
   ProduceAck,
   TransportAck,
 } from '../models/call.model';
@@ -23,15 +24,20 @@ export interface RemotePeer {
   hasVideo: boolean;
   muted: boolean;
   cameraOn: boolean;
+  sharingScreen: boolean;
   stream: MediaStream | null;
+  screenStream: MediaStream | null;
 }
 
 interface LocalProducers {
   audio?: Producer;
-  video?: Producer;
+  camera?: Producer;
+  screen?: Producer;
 }
 
-type PeerConsumers = Partial<Record<'audio' | 'video', Consumer>>;
+type PeerSlot = 'audio' | 'camera' | 'screen';
+
+type PeerConsumers = Partial<Record<PeerSlot, Consumer>>;
 
 /**
  * Owns the mediasoup engine (device, transports, producers, consumers) and
@@ -48,6 +54,7 @@ export class CallMediaService implements OnDestroy {
   readonly remotePeers = signal<RemotePeer[]>([]);
   readonly connected = signal(false);
   readonly error = signal<string | null>(null);
+  readonly localScreenSharing = signal(false);
 
   private device: Device | null = null;
   private sendTransport: Transport | null = null;
@@ -57,6 +64,8 @@ export class CallMediaService implements OnDestroy {
   /** The stream handed to `start()` — kept so a reconnect rebuild can re-produce it without re-prompting getUserMedia.
    *  A signal (not a plain field) so the in-call self tile's `[srcObject]` re-applies reactively once the stream lands. */
   private readonly localStream = signal<MediaStream | null>(null);
+  /** Local screen-share stream — kept so a reconnect rebuild can re-produce it. */
+  private localScreenStream: MediaStream | null = null;
   /** Tracked so `ngOnDestroy` can unsubscribe all live bridges. */
   private readonly subs = new Subscription();
 
@@ -86,30 +95,10 @@ export class CallMediaService implements OnDestroy {
     this.connected.set(true);
   }
 
-  /** Releases the live event bridges. Idempotent — safe to call twice. */
+  /** Releases the live event bridges. Delegates all media teardown to `stop()`. */
   ngOnDestroy(): void {
     this.subs.unsubscribe();
-    for (const p of Object.values(this.localProducers)) {
-      if (p) {
-        const maybeProducers = p as unknown as { closed?: boolean; close?: () => void };
-        if (maybeProducers.closed === false) maybeProducers.close?.();
-      }
-    }
-    this.localProducers = {};
-    for (const map of this.peerConsumers.values()) {
-      for (const c of Object.values(map)) {
-        if (c) {
-          const maybeConsumer = c as unknown as { closed?: boolean; close?: () => void };
-          if (maybeConsumer.closed === false) maybeConsumer.close?.();
-        }
-      }
-    }
-    this.peerConsumers.clear();
-    if (this.sendTransport && !this.sendTransport.closed) this.sendTransport.close();
-    if (this.recvTransport && !this.recvTransport.closed) this.recvTransport.close();
-    this.sendTransport = null;
-    this.recvTransport = null;
-    this.device = null;
+    this.stop();
   }
 
   private async setupDeviceAndProduce(): Promise<void> {
@@ -134,15 +123,75 @@ export class CallMediaService implements OnDestroy {
     const audioTrack = stream.getAudioTracks()[0];
     const videoTrack = stream.getVideoTracks()[0];
     if (audioTrack) this.localProducers.audio = await sendTransport.produce({ track: audioTrack });
-    if (videoTrack) this.localProducers.video = await sendTransport.produce({ track: videoTrack });
+    if (videoTrack) {
+      this.localProducers.camera = await sendTransport.produce({ track: videoTrack, appData: { source: 'camera' } });
+    }
   }
 
   /** Tear down everything. Idempotent. */
   stop(): void {
     this.teardownMediaObjects();
+    this.disposeScreenStream();
     this.remotePeers.set([]);
     this.connected.set(false);
     this.localStream.set(null);
+  }
+
+  // ---- screen share ---------------------------------------------------------
+
+  /**
+   * Start sharing the local screen: acquires a display stream and produces it
+   * on the existing send transport. The browser may stop the stream on its own
+   * (Esc / tab closed) — the track's `ended` event auto-stops the share.
+   */
+  async startScreenShare(): Promise<void> {
+    if (this.localScreenSharing()) return;
+    if (!this.sendTransport || this.sendTransport.closed) throw new Error('not connected to room');
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const track = stream.getVideoTracks()[0];
+    if (!track) throw new Error('no screen track');
+
+    const producer = await this.sendTransport.produce({ track, appData: { source: 'screen' } });
+    this.localScreenStream = stream;
+    this.localProducers.screen = producer;
+    track.onended = () => this.stopScreenShare();
+    this.localScreenSharing.set(true);
+  }
+
+  /** Stop the local screen share. Idempotent. */
+  stopScreenShare(): void {
+    if (!this.localProducers.screen && !this.localScreenStream && !this.localScreenSharing()) return;
+    const producer = this.localProducers.screen;
+    if (producer) delete this.localProducers.screen;
+    this.disposeScreenStream();
+    this.localScreenSharing.set(false);
+    // Tell the server to close its copy of the producer — the client `Producer`
+    // has no wire "stop"; without this the producer would stay alive on the
+    // server (and in peers' `existingProducers`) until our socket left.
+    // Closing it there fires `producerclose` on every remote consumer.
+    if (producer && !producer.closed && producer.id) {
+      void this.gateway.closeProducer({ producerId: producer.id }).catch(() => {});
+    }
+    this.closeProducerLocal(producer);
+  }
+
+  private closeProducerLocal(producer: Producer | undefined): void {
+    if (!producer) return;
+    const maybe = producer as unknown as { closed?: boolean; close?: () => void };
+    if (maybe.closed === false) maybe.close?.();
+  }
+
+  /** The live local screen-share stream (for the sharer's own preview tile). */
+  localScreenStreamPreview(): MediaStream | null {
+    return this.localScreenStream;
+  }
+
+  private disposeScreenStream(): void {
+    if (this.localScreenStream) {
+      for (const t of this.localScreenStream.getTracks()) t.stop();
+      this.localScreenStream = null;
+    }
+    this.localScreenSharing.set(false);
   }
 
   /** Local mute/unmute — emits pauseResume via the gateway. */
@@ -156,7 +205,7 @@ export class CallMediaService implements OnDestroy {
 
   /** Local camera off/on — emits pauseResume via the gateway. */
   toggleCamera(off: boolean): void {
-    const p = this.localProducers.video;
+    const p = this.localProducers.camera;
     if (!p) return;
     if (off) p.pause();
     else p.resume();
@@ -188,6 +237,11 @@ export class CallMediaService implements OnDestroy {
       }),
     );
     this.subs.add(
+      this.gateway.producerClosed$.subscribe((p: ProducerClosedEvent) => {
+        this.onProducerClosed(p);
+      }),
+    );
+    this.subs.add(
       this.gateway.leftRoom$.subscribe((leavingId: string) => {
         this.onPeerLeft(leavingId);
       }),
@@ -212,6 +266,13 @@ export class CallMediaService implements OnDestroy {
       const caps = ack.rtpCapabilities ?? this.call.rtpCapabilities();
       if (!caps) throw new Error('missing rtpCapabilities on rejoin');
       await this.setupDeviceAndProduce();
+      // Re-produce any live screen share after the rebuild.
+      if (this.localScreenStream && this.sendTransport && !this.sendTransport.closed) {
+        const screenTrack = this.localScreenStream.getVideoTracks()[0];
+        if (screenTrack && screenTrack.readyState === 'live' && !this.localProducers.screen) {
+          this.localProducers.screen = await this.sendTransport.produce({ track: screenTrack, appData: { source: 'screen' } });
+        }
+      }
       // Replay any existing producers the server still has in the room.
       for (const p of ack.existingProducers ?? []) {
         const candidate = p as unknown as NewProducerEvent;
@@ -291,10 +352,37 @@ export class CallMediaService implements OnDestroy {
       consumer.resume();
       await this.gateway.resumeConsumer({ consumerId: consumer.id });
 
-      this.upsertPeer(p.producerSocketId, p.kind, consumer);
-      this.rememberConsumer(p.producerSocketId, p.kind, consumer);
+      const slot: PeerSlot = this.slotFor(p);
+      this.upsertPeer(p.producerSocketId, slot, consumer);
+      this.rememberConsumer(p.producerSocketId, slot, consumer);
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Map a producer's `kind` + `appData.source` to a peer-consumer slot. */
+  private slotFor(p: NewProducerEvent): PeerSlot {
+    if (p.kind !== 'video') return 'audio';
+    return (p.appData as { source?: string } | undefined)?.source === 'screen' ? 'screen' : 'camera';
+  }
+
+  /**
+   * `producerClosed` from the server: a peer closed one of its producers
+   * (e.g. stopped a screen share) while staying in the room. Close the matching
+   * local consumer and refresh the peer's streams — the tile for that producer
+   * disappears in the UI.
+   */
+  private onProducerClosed(p: ProducerClosedEvent): void {
+    for (const [socketId, map] of Array.from(this.peerConsumers.entries())) {
+      for (const slot of ['audio', 'camera', 'screen'] as const) {
+        const c = map[slot];
+        if (!c || c.producerId !== p.producerId) continue;
+        if (!c.closed) c.close();
+        delete map[slot];
+        if (!map.audio && !map.camera && !map.screen) this.peerConsumers.delete(socketId);
+        this.rebuildPeerStream(socketId);
+        break;
+      }
     }
   }
 
@@ -311,12 +399,12 @@ export class CallMediaService implements OnDestroy {
 
   /** `leftRoom` / `trackended` cleanup for one peer. */
   private onPeerLeft(peerId: string): void {
-    for (const kind of ['audio', 'video'] as const) {
+    for (const slot of ['audio', 'camera', 'screen'] as const) {
       const map = this.peerConsumers.get(peerId);
-      const c = map?.[kind];
+      const c = map?.[slot];
       if (c && !c.closed) c.close();
-      if (map) delete map[kind];
-      if (map && !map.audio && !map.video) this.peerConsumers.delete(peerId);
+      if (map) delete map[slot];
+      if (map && !map.audio && !map.camera && !map.screen) this.peerConsumers.delete(peerId);
     }
     this.remotePeers.update((list) => list.filter((peer) => peer.socketId !== peerId));
   }
@@ -347,20 +435,49 @@ export class CallMediaService implements OnDestroy {
     });
   }
 
-  private upsertPeer(socketId: string, kind: 'audio' | 'video', consumer: Consumer): void {
+  private upsertPeer(socketId: string, slot: PeerSlot, consumer: Consumer): void {
     const existing = this.remotePeers().find((peer) => peer.socketId === socketId);
     const map = this.peerConsumers.get(socketId) ?? {};
-    map[kind] = consumer;
+    map[slot] = consumer;
 
-    const tracks: MediaStreamTrack[] =
-      kind === 'audio'
-        ? [consumer.track, ...(map.video?.track ? [map.video.track] : [])]
-        : [consumer.track, ...(map.audio?.track ? [map.audio.track] : [])];
-    const stream = new MediaStream(tracks);
-    const name = this.call.peerName(socketId);
-    const next: RemotePeer = existing
-      ? { ...existing, name, stream, hasAudio: existing.hasAudio || kind === 'audio', hasVideo: existing.hasVideo || kind === 'video' }
-      : { socketId, name, hasAudio: kind === 'audio', hasVideo: kind === 'video', muted: false, cameraOn: true, stream };
+    let next: RemotePeer;
+    if (slot === 'screen') {
+      const base: RemotePeer = existing
+        ? { ...existing }
+        : {
+            socketId,
+            name: this.call.peerName(socketId),
+            hasAudio: map.audio ? true : false,
+            hasVideo: map.camera ? true : false,
+            muted: false,
+            cameraOn: true,
+            sharingScreen: false,
+            stream: null,
+            screenStream: null,
+          };
+      base.screenStream = new MediaStream([consumer.track]);
+      base.sharingScreen = true;
+      next = base;
+    } else {
+      const tracks: MediaStreamTrack[] =
+        slot === 'audio'
+          ? [consumer.track, ...(map.camera?.track ? [map.camera.track] : [])]
+          : [consumer.track, ...(map.audio?.track ? [map.audio.track] : [])];
+      const stream = new MediaStream(tracks);
+      next = existing
+        ? { ...existing, name: this.call.peerName(socketId), stream, hasAudio: existing.hasAudio || slot === 'audio', hasVideo: existing.hasVideo || slot === 'camera' }
+        : {
+            socketId,
+            name: this.call.peerName(socketId),
+            hasAudio: slot === 'audio',
+            hasVideo: slot === 'camera',
+            muted: false,
+            cameraOn: true,
+            sharingScreen: false,
+            stream,
+            screenStream: null,
+          };
+    }
     this.remotePeers.update((list) => {
       const i = list.findIndex((peer) => peer.socketId === socketId);
       if (i >= 0) {
@@ -372,12 +489,12 @@ export class CallMediaService implements OnDestroy {
     });
   }
 
-  private rememberConsumer(socketId: string, kind: 'audio' | 'video', consumer: Consumer): void {
+  private rememberConsumer(socketId: string, slot: PeerSlot, consumer: Consumer): void {
     const map = this.peerConsumers.get(socketId) ?? {};
-    map[kind] = consumer;
+    map[slot] = consumer;
     this.peerConsumers.set(socketId, map);
     consumer.on('trackended', () => {
-      map[kind] = undefined;
+      map[slot] = undefined;
       this.rebuildPeerStream(socketId);
     });
     consumer.on('transportclose', () => {
@@ -389,8 +506,15 @@ export class CallMediaService implements OnDestroy {
     const map = this.peerConsumers.get(socketId);
     const tracks: MediaStreamTrack[] = [];
     if (map?.audio?.track) tracks.push(map.audio.track);
-    if (map?.video?.track) tracks.push(map.video.track);
+    if (map?.camera?.track) tracks.push(map.camera.track);
     const stream = tracks.length ? new MediaStream(tracks) : null;
-    this.remotePeers.update((list) => list.map((peer) => (peer.socketId === socketId ? { ...peer, stream } : peer)));
+    const screenStream = map?.screen?.track ? new MediaStream([map.screen.track]) : null;
+    this.remotePeers.update((list) =>
+      list.map((peer) =>
+        peer.socketId === socketId
+          ? { ...peer, stream, screenStream, sharingScreen: screenStream !== null }
+          : peer,
+      ),
+    );
   }
 }

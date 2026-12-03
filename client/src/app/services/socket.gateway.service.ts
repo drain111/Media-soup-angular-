@@ -7,6 +7,7 @@ import {
   CanConsumeCmd,
   ChatSendCmd,
   ChatMessage,
+  CloseProducerCmd,
   ConsumeAck,
   ConsumeCmd,
   ConnectTransportCmd,
@@ -17,6 +18,7 @@ import {
   PauseStateEvent,
   ProduceAck,
   ProduceCmd,
+  ProducerClosedEvent,
   ResumeConsumerCmd,
   ServerPeerInfo,
   TransportAck,
@@ -66,6 +68,8 @@ export class SocketGatewayService {
   readonly newProducer$: Observable<NewProducerEvent> = this.newProducerSubject$.asObservable();
   private readonly pauseStateSubject$ = new Subject<PauseStateEvent>();
   readonly pauseState$: Observable<PauseStateEvent> = this.pauseStateSubject$.asObservable();
+  private readonly producerClosedSubject$ = new Subject<ProducerClosedEvent>();
+  readonly producerClosed$: Observable<ProducerClosedEvent> = this.producerClosedSubject$.asObservable();
   private readonly rejoinErrorSubject$ = new Subject<Error>();
   /** Fired when a reconnect re-join fails. Carries the underlying error so the UI can display it. */
   readonly rejoinError$: Observable<Error> = this.rejoinErrorSubject$.asObservable();
@@ -158,6 +162,11 @@ export class SocketGatewayService {
     return this.emitWithAck<void>('pauseResume', cmd);
   }
 
+  /** Ask the server to close one producer (the client has already closed its side). */
+  closeProducer(cmd: CloseProducerCmd): Promise<void> {
+    return this.emitWithAck<void>('closeProducer', cmd);
+  }
+
   sendChat(cmd: ChatSendCmd): Promise<ChatMessage> {
     return this.emitWithAck<ChatMessage>('chat:send', cmd);
   }
@@ -185,6 +194,9 @@ export class SocketGatewayService {
     });
     socket.on('pauseState', (p: unknown) => {
       this.pauseStateSubject$.next(p as PauseStateEvent);
+    });
+    socket.on('producerClosed', (p: unknown) => {
+      this.producerClosedSubject$.next(p as ProducerClosedEvent);
     });
   }
 

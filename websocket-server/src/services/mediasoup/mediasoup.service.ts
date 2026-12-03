@@ -7,6 +7,7 @@ import { ProduceDto } from '../../dto/mediasoup/produce.dto.js';
 import { CanConsumeDto, ConsumeDto } from '../../dto/mediasoup/consume.dto.js';
 import { PauseResumeDto } from '../../dto/mediasoup/pause.dto.js';
 import { ResumeConsumerDto } from '../../dto/mediasoup/resume-consumer.dto.js';
+import { CloseProducerDto } from '../../dto/mediasoup/close-producer.dto.js';
 
 @Injectable()
 export class MediasoupService {
@@ -87,7 +88,11 @@ export class MediasoupService {
             appData: producer.appData,
         });
         this.logger.log(`producer ${producer.id} (${producer.kind}) created by socket ${socket.id} in ${room}`);
+        // mediasoup-client reads `ack.id` from the produce ack (it becomes the
+        // client Producer's id) — `producerId` alone was ignored and left every
+        // client producer with id === undefined.
         return {
+            id: producer.id,
             producerId: producer.id,
             kind: producer.kind,
             rtpParameters: producer.rtpParameters,
@@ -181,6 +186,34 @@ export class MediasoupService {
             kind: producer.kind,
             paused: payload.paused,
         });
+        return { ok: true };
+    }
+
+    /**
+     * Close one producer in the room (the client has already closed its side).
+     * Closes every consumer of that producer across the room — mediasoup fires
+     * `producertrackended` on each, so we broadcast `producerClosed` so each
+     * client closes its own matching consumer and drops the tile. Without this
+     * the producer stays consumable (and in `existingProducers`) until the
+     * owning socket leaves: the standard app-level stop pattern.
+     */
+    handleCloseProducer(socket: Socket, payload: CloseProducerDto): { ok: boolean } {
+        const room = this.roomOf(socket);
+        const producer = this.registry.getProducer(payload.producerId);
+        if (!producer) {
+            throw new BadRequestException(`Unknown producer ${payload.producerId}`);
+        }
+        const meta = this.registry.getProducerMeta(producer.id);
+        // Only the producer's owner may close it (mirrors pauseResume's ownership).
+        if (meta?.socketId !== socket.id) {
+            throw new BadRequestException(`producer ${payload.producerId} is not owned by this socket`);
+        }
+        this.registry.closeProducer(producer.id);
+        socket.to(room).emit('producerClosed', {
+            producerId: producer.id,
+            producerSocketId: socket.id,
+        });
+        this.logger.log(`producer ${producer.id} closed by socket ${socket.id} in ${room}`);
         return { ok: true };
     }
 

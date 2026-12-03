@@ -12,6 +12,7 @@ import { ProduceDto } from '../dto/mediasoup/produce.dto.js';
 import { CanConsumeDto, ConsumeDto } from '../dto/mediasoup/consume.dto.js';
 import { PauseResumeDto } from '../dto/mediasoup/pause.dto.js';
 import { ResumeConsumerDto } from '../dto/mediasoup/resume-consumer.dto.js';
+import { CloseProducerDto } from '../dto/mediasoup/close-producer.dto.js';
 import { MediasoupService } from '../services/mediasoup/mediasoup.service.js';
 
 /**
@@ -67,5 +68,11 @@ export class MediasoupGateway {
   @SubscribeMessage('pauseResume')
   handlePauseResume(@ConnectedSocket() socket: Socket, @MessageBody() payload: PauseResumeDto) {
     return this.mediasoup.handlePauseResume(socket, payload);
+  }
+
+  @UseGuards(InRoomGuard)
+  @SubscribeMessage('closeProducer')
+  handleCloseProducer(@ConnectedSocket() socket: Socket, @MessageBody() payload: CloseProducerDto) {
+    return this.mediasoup.handleCloseProducer(socket, payload);
   }
 }
