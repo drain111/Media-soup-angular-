@@ -1,6 +1,33 @@
 <main class="in-call">
     <div class="in-call-grid">
         <div class="in-call-main">
+            @if (isAdmin()) {
+                <section class="admin-toolbar">
+                    <span class="admin-toolbar-label">Host tools</span>
+                    <button class="btn-admin" (click)="onAdminAll('mic', 'off')">Mute all</button>
+                    <button class="btn-admin" (click)="onAdminAll('mic', 'on')">Unmute all</button>
+                    <button class="btn-admin" (click)="onAdminAll('cam', 'off')">Cam off all</button>
+                    <button class="btn-admin" (click)="onAdminAll('cam', 'on')">Cam on all</button>
+                    <button class="btn-admin" (click)="onAdminAll('screen', 'off')">Screen off all</button>
+                    <button class="btn-admin" (click)="onAdminAll('screen', 'on')">Screen on all</button>
+                    <span class="admin-invite">
+                        <input
+                            class="admin-invite-input"
+                            type="text"
+                            placeholder="invite login (comma separated)"
+                            [value]="inviteInput()"
+                            (input)="inviteInput.set($any($event.target).value)"
+                        />
+                        <button class="btn-admin" (click)="onAddInvite()">Add</button>
+                    </span>
+                    <button class="btn-admin btn-admin-danger" (click)="onConfirmDelete()">
+                        {{ confirmDelete() ? 'Confirm delete?' : 'Delete room' }}
+                    </button>
+                    @if (adminError()) {
+                        <span class="admin-error">{{ adminError() }}</span>
+                    }
+                </section>
+            }
             @let localScreen = localScreenStream();
             <div class="peer-cluster">
             <div class="self-tile">
@@ -61,14 +88,22 @@
                     }
                     @if (media?.sharingScreen && media?.screenStream) {
                     @let screenStream = media.screenStream;
-                        <div class="self-tile screen-share-tile">
+                        <div class="self-tile screen-share-tile" [hidden]="locks().screen?.has(peer.loginKey ?? '') === true">
                             <video [id]="'remote-' + peer.id + '-screen'" autoplay playsinline muted [srcObject]="screenStream" class="self-video screen-share-video"></video>
                             <span class="badge sharing-badge">Screen share</span>
                             <button class="btn-fullscreen" aria-label="Fullscreen screen share" (click)="toggleScreenFullscreen('remote-' + peer.id + '-screen')">
                                 <svg viewBox="0 0 24 24" fill="none" width="16" height="16">
-                                    <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" stroke="#fff" stroke-width="1.5"/>
+                                    <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" stroke="#fff" stroke-width="1.5"/>
                                 </svg>
                             </button>
+                        </div>
+                    }
+                    @if (isAdmin()) {
+                        <div class="admin-row">
+                            <button class="btn-admin btn-admin-sm" [disabled]="!peer.loginKey" (click)="peer.loginKey && adminPeerAction(peer.loginKey, 'mic')">{{ locks().mic?.has(peer.loginKey ?? '') ? 'Unmute' : 'Mute' }}</button>
+                            <button class="btn-admin btn-admin-sm" [disabled]="!peer.loginKey" (click)="peer.loginKey && adminPeerAction(peer.loginKey, 'cam')">{{ locks().cam?.has(peer.loginKey ?? '') ? 'Cam on' : 'Cam off' }}</button>
+                            <button class="btn-admin btn-admin-sm" [disabled]="!peer.loginKey" (click)="peer.loginKey && adminPeerAction(peer.loginKey, 'screen')">{{ locks().screen?.has(peer.loginKey ?? '') ? 'Screen on' : 'Screen off' }}</button>
+                            <button class="btn-admin btn-admin-sm btn-admin-danger" [disabled]="!peer.loginKey" (click)="peer.loginKey && adminPeerAction(peer.loginKey, 'kick')">Kick</button>
                         </div>
                     }
                     </div>

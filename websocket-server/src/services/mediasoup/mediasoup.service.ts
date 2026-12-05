@@ -1,19 +1,24 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import type { Socket } from 'socket.io';
 import type * as ms from 'mediasoup/types';
 import { MediasoupRegistryService } from './mediasoup-registry.service.js';
+import { RoomLocksService, type LockKind } from '../room-locks.service.js';
 import { CreateTransportDto, ConnectTransportDto } from '../../dto/mediasoup/transport.dto.js';
 import { ProduceDto } from '../../dto/mediasoup/produce.dto.js';
 import { CanConsumeDto, ConsumeDto } from '../../dto/mediasoup/consume.dto.js';
 import { PauseResumeDto } from '../../dto/mediasoup/pause.dto.js';
 import { ResumeConsumerDto } from '../../dto/mediasoup/resume-consumer.dto.js';
 import { CloseProducerDto } from '../../dto/mediasoup/close-producer.dto.js';
+import { type SessionUser } from '@mediasoup/shared';
 
 @Injectable()
 export class MediasoupService {
     private readonly logger = new Logger(MediasoupService.name);
 
-    constructor(private readonly registry: MediasoupRegistryService) {}
+    constructor(
+        private readonly registry: MediasoupRegistryService,
+        private readonly locks: RoomLocksService,
+    ) {}
 
     private roomOf(socket: Socket): string {
         const room = socket.data?.room;
@@ -79,6 +84,13 @@ export class MediasoupService {
             appData: (payload.appData ?? {}) as Record<string, unknown>,
         });
         this.registry.addProducer(producer, socket.id, room);
+        // HARD-lock enforcement for the rejoin case: if this user's track kind
+        // is locked by the host, never relay the freshly-produced track.
+        const locked = await this.isProducerLocked(socket, producer);
+        if (locked) {
+            void producer.pause();
+            this.logger.log(`producer ${producer.id} (${producer.kind}) auto-paused — locked by host`);
+        }
         // Notify the rest of the room. Plain object literal — socket.io serializes it reliably.
         socket.to(room).emit('newProducer', {
             producerId: producer.id,
@@ -86,6 +98,7 @@ export class MediasoupService {
             kind: producer.kind,
             rtpParameters: producer.rtpParameters,
             appData: producer.appData,
+            ...(locked ? { paused: true } : {}),
         });
         this.logger.log(`producer ${producer.id} (${producer.kind}) created by socket ${socket.id} in ${room}`);
         // mediasoup-client reads `ack.id` from the produce ack (it becomes the
@@ -174,12 +187,24 @@ export class MediasoupService {
         if (!producer) {
             throw new BadRequestException(`Unknown producer ${payload.producerId}`);
         }
+        // HARD-lock enforcement: a locked user may never RESUME a track the
+        // host has locked (and may only resume their own producers — mirroring
+        // handleCloseProducer's ownership check).
+        const meta = this.registry.getProducerMeta(producer.id);
+        if (!payload.paused) {
+            if (meta?.socketId !== socket.id) {
+                throw new BadRequestException(`producer ${payload.producerId} is not owned by this socket`);
+            }
+            const kind = this.lockKindOfProducer(producer);
+            if (kind && (await this.isLocked(socket, kind))) {
+                throw new ForbiddenException('Locked by host');
+            }
+        }
         if (payload.paused) {
             void producer.pause();
         } else {
             void producer.resume();
         }
-        const meta = this.registry.getProducerMeta(producer.id);
         socket.to(room).emit('pauseState', {
             producerId: producer.id,
             producerSocketId: meta?.socketId ?? socket.id,
@@ -187,6 +212,31 @@ export class MediasoupService {
             paused: payload.paused,
         });
         return { ok: true };
+    }
+
+    /** Lock kind ('mic' | 'cam' | 'screen') for a producer, or null if unknown. */
+    private lockKindOfProducer(producer: { kind: string; appData?: unknown }): LockKind | null {
+        if (producer.kind === 'audio') return 'mic';
+        const source = (producer.appData as { source?: string } | undefined)?.source;
+        return source === 'screen' ? 'screen' : 'cam';
+    }
+
+    /** Whether the calling socket's user is HARD-locked for the given producer. */
+    private async isProducerLocked(socket: Socket, producer: { kind: string; appData?: unknown }): Promise<boolean> {
+        const room = socket.data?.room as string | undefined;
+        const lk = (socket.data?.user as SessionUser | undefined)?.loginKey;
+        if (!room || !lk) return false;
+        const kind = this.lockKindOfProducer(producer);
+        if (!kind) return false;
+        return this.locks.isLocked(room, lk, kind);
+    }
+
+    /** Whether the calling socket's user is HARD-locked for the given lock kind. */
+    private async isLocked(socket: Socket, kind: LockKind): Promise<boolean> {
+        const room = socket.data?.room as string | undefined;
+        const lk = (socket.data?.user as SessionUser | undefined)?.loginKey;
+        if (!room || !lk) return false;
+        return this.locks.isLocked(room, lk, kind);
     }
 
     /**

@@ -4,6 +4,8 @@ import {
   ChatMessage,
   JoinAck,
   JoinState,
+  LockKind,
+  RoomDeletedEvent,
   ServerPeerInfo,
 } from '../models/call.model';
 import { SocketGatewayService } from './socket.gateway.service';
@@ -35,6 +37,10 @@ export class CallService implements OnDestroy {
   readonly existingProducers = signal<Record<string, unknown>[]>([]);
   /** Room chat history — mirrored from the joinRoom ack. */
   readonly chat = signal<ChatMessage[]>([]);
+  /** True when this user is the room's creator (host) — set from the JoinAck. */
+  readonly isAdmin = signal(false);
+  /** Per-kind set of locked loginKeys — server-authoritative, seeded by the `lockState` broadcasts. */
+  readonly locks = signal<Partial<Record<LockKind, Set<string>>>>({});
 
   constructor() {
     // Bridge: every JoinAck → room snapshot (peers, count, myId, caps, producers, chat history)
@@ -45,10 +51,21 @@ export class CallService implements OnDestroy {
       this.connected.set(ack.count);
       this.existingProducers.set(ack.existingProducers ?? []);
       this.chat.set(ack.chat ?? []);
+      this.isAdmin.set(ack.isAdmin === true);
       this.state.set('joined');
       this.errorMsg.set(null);
     });
     this.subs.add(joinedSub);
+
+    // Bridge: the host deleted the room — the room is gone for everyone.
+    // Teardown media + mark the state 'deleted' so the call page can show an
+    // interstitial instead of the in-call view.
+    const roomDeletedSub = this.gateway.roomDeleted$.subscribe((_ev: RoomDeletedEvent) => {
+      this.state.set('deleted');
+      this.connected.set(0);
+      this.peers.set([]);
+    });
+    this.subs.add(roomDeletedSub);
 
     // Bridge: live `joinedRoom` events add the new peer to the list.
     const joinedRoomSub = this.gateway.joinedRoom$.subscribe(
@@ -82,6 +99,18 @@ export class CallService implements OnDestroy {
       this.fail(err.message || 'Reconnect failed.');
     });
     this.subs.add(rejoinErrorSub);
+
+    // Bridge: the server's per-kind HARD-lock state. It is authoritative and
+    // replaces the whole per-kind list on every broadcast — including the
+    // join-time broadcast that tells a re-entering admin who is muted /
+    // cam-off / screen-off. This must be bridged HERE (root singleton,
+    // subscribed at route entry) rather than in the view component: the
+    // server emits those broadcasts during handleJoin, before the ack that
+    // mounts the view, so a component-level subscription would miss them.
+    const lockStateSub = this.gateway.lockState$.subscribe((ev) => {
+      this.locks.update((map) => ({ ...map, [ev.kind]: new Set(ev.loginKeys) }));
+    });
+    this.subs.add(lockStateSub);
   }
 
   // CallService is the single source of truth for room *state* (peers,
@@ -136,6 +165,8 @@ export class CallService implements OnDestroy {
     this.connected.set(0);
     this.existingProducers.set([]);
     this.chat.set([]);
+    this.isAdmin.set(false);
+    this.locks.set({});
   }
 
   private fail(message: string): void {

@@ -175,6 +175,13 @@ export class CallComponent implements OnDestroy {
     void this.router.navigate(['/']);
   }
 
+  /** The host deleted the room: tear down media and go home. */
+  onRoomDeleted(): void {
+    this.media.stop();
+    this.call.reset();
+    void this.router.navigate(['/']);
+  }
+
   ngOnDestroy(): void {
     if (this.call.state() === 'joined') {
       this.media.stop();

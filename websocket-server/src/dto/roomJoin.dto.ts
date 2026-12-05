@@ -11,9 +11,13 @@ export class RoomJoinData {
   @IsNotEmpty()
   name: string;
 
-  constructor(user: string, name: string) {
+  /** The peer's loginKey — admin commands (mute/kick) target this, not the socket id. */
+  loginKey?: string;
+
+  constructor(user: string, name: string, loginKey?: string) {
     this.id = user;
     this.name = name;
+    this.loginKey = loginKey;
   }
 }
 

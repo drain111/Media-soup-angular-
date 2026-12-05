@@ -4,9 +4,17 @@ import { type Socket } from 'socket.io-client';
 import { Observable, Subject, lastValueFrom } from 'rxjs';
 import { SOCKET_FACTORY } from './socket-factory.token';
 import {
+  AdminAllAck,
+  AdminInviteAck,
+  AdminInviteCmd,
+  AdminTargetAck,
+  AdminTargetCmd,
+  AdminToggleLockAck,
+  AdminToggleLockCmd,
   CanConsumeCmd,
-  ChatSendCmd,
   ChatMessage,
+  ChatSendCmd,
+  LockStateEvent,
   CloseProducerCmd,
   ConsumeAck,
   ConsumeCmd,
@@ -20,6 +28,7 @@ import {
   ProduceCmd,
   ProducerClosedEvent,
   ResumeConsumerCmd,
+  RoomDeletedEvent,
   ServerPeerInfo,
   TransportAck,
 } from '../models/call.model';
@@ -73,6 +82,12 @@ export class SocketGatewayService {
   private readonly rejoinErrorSubject$ = new Subject<Error>();
   /** Fired when a reconnect re-join fails. Carries the underlying error so the UI can display it. */
   readonly rejoinError$: Observable<Error> = this.rejoinErrorSubject$.asObservable();
+  private readonly roomDeletedSubject$ = new Subject<RoomDeletedEvent>();
+  /** Fired when the host deletes the room — every in-room socket receives this. */
+  readonly roomDeleted$: Observable<RoomDeletedEvent> = this.roomDeletedSubject$.asObservable();
+  private readonly lockStateSubject$ = new Subject<LockStateEvent>();
+  /** Fired after every admin lock toggle — the room's final HARD-lock state for one kind. */
+  readonly lockState$: Observable<LockStateEvent> = this.lockStateSubject$.asObservable();
 
   // ---- connection lifecycle ----------------------------------------------
 
@@ -171,6 +186,69 @@ export class SocketGatewayService {
     return this.emitWithAck<ChatMessage>('chat:send', cmd);
   }
 
+  // ---- admin moderation (host-only; the server rejects non-hosts) ----------
+
+  adminMute(cmd: AdminTargetCmd): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:mute', cmd);
+  }
+
+  adminMuteAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:muteAll');
+  }
+
+  adminCamOff(cmd: AdminTargetCmd): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:camOff', cmd);
+  }
+
+  adminCamOffAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:camOffAll');
+  }
+
+  adminScreenOff(cmd: AdminTargetCmd): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:screenOff', cmd);
+  }
+
+  adminScreenOffAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:screenOffAll');
+  }
+
+  adminUnmute(cmd: AdminTargetCmd): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:unmute', cmd);
+  }
+
+  adminUnmuteAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:unmuteAll');
+  }
+
+  adminCamOnAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:camOnAll');
+  }
+
+  adminScreenOnAll(): Promise<AdminAllAck> {
+    return this.emitWithAck<AdminAllAck>('admin:screenOnAll');
+  }
+
+  adminKick(cmd: AdminTargetCmd): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:kick', cmd);
+  }
+
+  adminInvite(cmd: AdminInviteCmd): Promise<AdminInviteAck> {
+    return this.emitWithAck<AdminInviteAck>('admin:invite', cmd);
+  }
+
+  adminDeleteRoom(): Promise<AdminTargetAck> {
+    return this.emitWithAck<AdminTargetAck>('admin:deleteRoom');
+  }
+
+  /**
+   * Flip one HARD lock — mute/unmute, cam-off/on, screen-off/on — for one peer
+   * (`scope: 'peer'`) or everyone but the host (`scope: 'all'`). The server is
+   * the source of truth; the ack + `lockState$` broadcast carry the final state.
+   */
+  adminToggleLock(cmd: AdminToggleLockCmd): Promise<AdminToggleLockAck> {
+    return this.emitWithAck<AdminToggleLockAck>('admin:toggleLock', cmd);
+  }
+
   leaveRoom(): void {
     this.socket?.emit('leaveRoom');
     this.reset();
@@ -198,9 +276,15 @@ export class SocketGatewayService {
     socket.on('producerClosed', (p: unknown) => {
       this.producerClosedSubject$.next(p as ProducerClosedEvent);
     });
+    socket.on('roomDeleted', (p: unknown) => {
+      this.roomDeletedSubject$.next(p as RoomDeletedEvent);
+    });
+    socket.on('lockState', (p: unknown) => {
+      this.lockStateSubject$.next(p as LockStateEvent);
+    });
   }
 
-  private emitWithAck<T>(event: string, payload: unknown): Promise<T> {
+  private emitWithAck<T>(event: string, payload?: unknown): Promise<T> {
     const socket = this.socket;
     if (!socket) return Promise.reject(new Error('Gateway not connected'));
     return socket.emitWithAck(event, payload) as Promise<T>;

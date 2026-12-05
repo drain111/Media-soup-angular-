@@ -172,13 +172,11 @@ export class CallMediaService implements OnDestroy {
     if (producer && !producer.closed && producer.id) {
       void this.gateway.closeProducer({ producerId: producer.id }).catch(() => {});
     }
-    this.closeProducerLocal(producer);
+    this.closeMediaObjectLocal(producer);
   }
 
-  private closeProducerLocal(producer: Producer | undefined): void {
-    if (!producer) return;
-    const maybe = producer as unknown as { closed?: boolean; close?: () => void };
-    if (maybe.closed === false) maybe.close?.();
+  private closeMediaObjectLocal(producer: { closed?: boolean; close?: () => void } | undefined): void {
+    if (producer && producer.closed === false) producer.close?.();
   }
 
   /** The live local screen-share stream (for the sharer's own preview tile). */
@@ -197,21 +195,21 @@ export class CallMediaService implements OnDestroy {
   /** Local mute/unmute — emits pauseResume via the gateway. */
   toggleMute(muted: boolean): void {
     const p = this.localProducers.audio;
-    if (!p) return;
-    if (muted) p.pause();
-    else p.resume();
-    void this.gateway.pauseResume({ producerId: p.id, paused: muted });
+    this.toggle(p, muted)
+
   }
 
   /** Local camera off/on — emits pauseResume via the gateway. */
   toggleCamera(off: boolean): void {
     const p = this.localProducers.camera;
-    if (!p) return;
-    if (off) p.pause();
-    else p.resume();
-    void this.gateway.pauseResume({ producerId: p.id, paused: off });
+    this.toggle(p, off)
   }
-
+  private toggle(p:ms.Producer<ms.AppData> | undefined, bool:boolean) {
+    if (!p) return;
+    if (bool) p.pause();
+    else p.resume();
+    void this.gateway.pauseResume({ producerId: p.id, paused: bool });
+  }
   /** Local preview stream (for the in-call self tile). Reactive — the self tile re-applies once the stream lands. */
   localPreviewStream(): MediaStream | null {
     return this.localStream();
@@ -291,8 +289,7 @@ export class CallMediaService implements OnDestroy {
   private teardownMediaObjects(): void {
     for (const p of Object.values(this.localProducers)) {
       if (p) {
-        const maybeProducers = p as unknown as { closed?: boolean; close?: () => void };
-        if (maybeProducers.closed === false) maybeProducers.close?.();
+        this.closeMediaObjectLocal(p);
       }
     }
     this.localProducers = {};
@@ -300,8 +297,7 @@ export class CallMediaService implements OnDestroy {
     for (const map of this.peerConsumers.values()) {
       for (const c of Object.values(map)) {
         if (c) {
-          const maybeConsumer = c as unknown as { closed?: boolean; close?: () => void };
-          if (maybeConsumer.closed === false) maybeConsumer.close?.();
+          this.closeMediaObjectLocal(c);
         }
       }
     }
@@ -377,7 +373,8 @@ export class CallMediaService implements OnDestroy {
       for (const slot of ['audio', 'camera', 'screen'] as const) {
         const c = map[slot];
         if (!c || c.producerId !== p.producerId) continue;
-        if (!c.closed) c.close();
+        //if (!c.closed) c.close();
+        this.closeMediaObjectLocal(c);
         delete map[slot];
         if (!map.audio && !map.camera && !map.screen) this.peerConsumers.delete(socketId);
         this.rebuildPeerStream(socketId);
@@ -402,7 +399,8 @@ export class CallMediaService implements OnDestroy {
     for (const slot of ['audio', 'camera', 'screen'] as const) {
       const map = this.peerConsumers.get(peerId);
       const c = map?.[slot];
-      if (c && !c.closed) c.close();
+      //if (c && !c.closed) c.close();
+      this.closeMediaObjectLocal(c);
       if (map) delete map[slot];
       if (map && !map.audio && !map.camera && !map.screen) this.peerConsumers.delete(peerId);
     }

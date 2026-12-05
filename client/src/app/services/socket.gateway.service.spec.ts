@@ -62,6 +62,7 @@ const joinAck: JoinAck = {
   count: 1,
   peers: [],
   existingProducers: [],
+  isAdmin:true
 };
 
 /**

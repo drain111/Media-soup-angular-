@@ -1,10 +1,12 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
-import { getRedisConfig, getRedisNamespace, type AccessCheck, REDIS_SESSION_TTL_SECONDS } from '@mediasoup/shared';
+import { getRedisConfig, getRedisNamespace, type AccessCheck } from '@mediasoup/shared';
 
 const NAMESPACE = getRedisNamespace();
 const ROOM_HASH_KEY_PREFIX = `${NAMESPACE}room:`;
 const SESSION_INDEX_PREFIX = `${NAMESPACE}session-index:`;
+
+export type LockKind = 'mic' | 'cam' | 'screen';
 
 @Injectable()
 export class RedisRoomStore implements OnModuleInit, OnModuleDestroy {
@@ -104,6 +106,9 @@ export class RedisRoomStore implements OnModuleInit, OnModuleDestroy {
       await this.client.del(`${SESSION_INDEX_PREFIX}${fields.sessionId}`);
     }
     await this.client.del(key);
+    // Also drop this room's HARD-lock hash (admin moderation locks) so the
+    // delete path leaves nothing behind.
+    await this.client.del(`${key}:locks`);
   }
 
   async getRoomBySession(sessionId: string): Promise<{ sessionId: string; code: string; hostParticipantId: string; roomName: string; loginKeys: string[]; expiresAt: number } | null> {

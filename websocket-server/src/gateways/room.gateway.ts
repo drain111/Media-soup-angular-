@@ -11,17 +11,20 @@ import type { Server, Socket } from 'socket.io';
 import type { RouterRtpCapabilities } from 'mediasoup/types';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { RedisGuard } from '../guards/redis.guard.js';
-import { Logger, UseGuards, UsePipes } from '@nestjs/common';
+import { Logger, UseGuards } from '@nestjs/common';
 import { RoomJoinData } from '../dto/roomJoin.dto.js';
 import { type SessionUser, ZodValidationPipe } from '@mediasoup/shared';
 import { MediasoupService } from '../services/mediasoup/mediasoup.service.js';
 import { ChatStore } from '../services/chat-store.service.js';
 import { RateLimiterService } from '../services/rate-limiter.service.js';
+import { RedisRoomStore } from '../services/redis-room-store.service.js';
+import { RoomLocksService, type LockKind } from '../services/room-locks.service.js';
 import { joinRoomInput } from '../schemas/joinRoom.schema.js';
 import type { ChatMessage } from '../schemas/chat.schema.js';
 
 type JoinAck = RoomJoinData & {
   count: number;
+  isAdmin: boolean;
   rtpCapabilities: RouterRtpCapabilities;
   peers: RoomJoinData[];
   existingProducers: Record<string, unknown>[];
@@ -46,6 +49,8 @@ export class RoomGateway implements OnGatewayInit, OnGatewayDisconnect {
     private readonly mediasoup: MediasoupService,
     private readonly chat: ChatStore,
     private readonly rateLimiter: RateLimiterService,
+    private readonly redisStore: RedisRoomStore,
+    private readonly locks: RoomLocksService,
   ) {}
 
   private logger = new Logger(RoomGateway.name);
@@ -100,11 +105,30 @@ export class RoomGateway implements OnGatewayInit, OnGatewayDisconnect {
       .map((s) => new RoomJoinData(
         s.id,
         (s.data.displayName as string | undefined) ?? s.data.user?.name ?? s.data.user?.loginKey ?? 'Guest',
+        s.data.user?.loginKey,
       ));
 
     const count = existingSockets.length;
+    // Admin = the room creator. Compare the live socket's loginKey against the
+    // room hash's hostParticipantId — the exact same comparison HostGuard uses
+    // to authorize admin:* commands, so the UI flag and the wire enforcement can
+    // never disagree.
+    const record = await this.redisStore.get(roomCode).catch(() => null);
+    const isAdmin = Boolean(record && record.hostParticipantId === user.loginKey);
 
-    socket.to(roomCode).emit('joinedRoom', [new RoomJoinData(socket.id, name)]);
+    socket.to(roomCode).emit('joinedRoom', [new RoomJoinData(socket.id, name, user.loginKey)]);
+
+    // On entry, tell EVERYONE (joiner included) the room's current lock state
+    // for all three kinds — the client rebuilds its per-kind lock map from
+    // these `lockState` events, so locks survive a re-entry and a late joiner
+    // sees them. Emit every kind (empty lists included) so joining a different
+    // room resets the client's map instead of carrying stale locks over.
+    const lockState = await this.locks.listFor(roomCode).catch(() => new Map<string, LockKind[]>());
+    for (const kind of ['mic', 'cam', 'screen'] as const) {
+      const locked: string[] = [];
+      for (const [lk, kinds] of lockState) if (kinds.includes(kind)) locked.push(lk);
+      this.server?.in(roomCode).emit('lockState', { kind, loginKeys: locked });
+    }
 
     // Lazily create this room's mediasoup router (and its WebRtcServer) now
     // that the socket is confirmed a member. Fetch this room's chat history
@@ -121,6 +145,7 @@ export class RoomGateway implements OnGatewayInit, OnGatewayDisconnect {
       id: socket.id,
       name,
       count,
+      isAdmin,
       rtpCapabilities: router.rtpCapabilities,
       peers,
       existingProducers,
@@ -129,8 +154,9 @@ export class RoomGateway implements OnGatewayInit, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('leaveRoom')
-  handleLeave(@ConnectedSocket() socket: Socket): Promise<void> {
-    return this.handleDisconnect(socket);
+  async handleLeave(@ConnectedSocket() socket: Socket): Promise<{ ok: true }> {
+    await this.handleDisconnect(socket);
+    return { ok: true };
   }
 
   async handleDisconnect(socket: Socket): Promise<void> {
